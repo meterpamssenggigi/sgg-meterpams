@@ -2,7 +2,7 @@ import { useMemo, useState } from 'react'
 import { AppHeader, Empty, Field, Loadable, MenuGrid, Modal, MonthBars, PageBar, Stat, YearTabs, toast, toastErr } from '../components/ui'
 import { Icon } from '../components/Icon'
 import { useAsync } from '../lib/hooks'
-import { supabase, q, uploadFile, signedUrl } from '../lib/supabase'
+import { supabase, q, qAll, rpc, uploadFile, signedUrl } from '../lib/supabase'
 import { BULAN, BULAN_PENDEK, nowWita, periodeLabel, rupiah, tanggal, tanggalJam, todayWita } from '../lib/format'
 import { navigate } from '../lib/router'
 import { useAuth } from '../lib/auth'
@@ -64,7 +64,7 @@ export function Pembayaran() {
 
 export function PembayaranBulan({ params }: { params: Record<string, string> }) {
   const tahun = Number(params.tahun), bulan = Number(params.bulan)
-  const state = useAsync(() => q<any[]>(supabase.from('v_pembayaran').select('*').eq('tahun', tahun).eq('bulan', bulan).order('dibayar_at', { ascending: false })), [tahun, bulan])
+  const state = useAsync(() => qAll<any>(() => supabase.from('v_pembayaran').select('*').eq('tahun', tahun).eq('bulan', bulan).order('dibayar_at', { ascending: false }).order('id')), [tahun, bulan])
   const [batal, setBatal] = useState(false)
   const list = (state.data ?? []).filter((b) => batal || !b.batal)
   const sah = (state.data ?? []).filter((b) => !b.batal)
@@ -121,12 +121,11 @@ export function Kas() {
   const awal = `${tahun}-${String(bulan).padStart(2, '0')}-01`
   const akhir = new Date(Date.UTC(tahun, bulan, 0)).toISOString().slice(0, 10)
   const state = useAsync(async () => {
-    const [rows, sebelum] = await Promise.all([
-      q<any[]>(supabase.from('v_kas').select('*').gte('tanggal', awal).lte('tanggal', akhir).order('tanggal').order('created_at')),
-      q<any[]>(supabase.from('v_kas').select('jenis,nominal').lt('tanggal', awal)),
+    const [rows, saldo] = await Promise.all([
+      qAll<any>(() => supabase.from('v_kas').select('*').gte('tanggal', awal).lte('tanggal', akhir).order('tanggal').order('created_at').order('id')),
+      rpc<number>('saldo_kas_sebelum', { p_tanggal: awal }),
     ])
-    const saldoAwal = sebelum.reduce((s, r) => s + (r.jenis === 'masuk' ? 1 : -1) * Number(r.nominal), 0)
-    return { rows, saldoAwal }
+    return { rows, saldoAwal: Number(saldo) }
   }, [awal, akhir])
   const [tambah, setTambah] = useState(false)
   const boleh = hasAny(['administrator', 'keuangan'])

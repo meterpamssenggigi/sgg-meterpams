@@ -116,10 +116,10 @@ for each row execute function public.trg_profiles_guard();
 create or replace function public.upsert_tagihan(p_catat uuid) returns uuid
 language plpgsql security definer set search_path = public as $$
 declare
-  c catat_meter; pel pelanggan; g golongan; per periode; s settings; r record;
+  c catat_meter; pel pelanggan; g golongan; per periode; s settings; r record; ex tagihan;
   v_tagih numeric; v_q numeric; v_air numeric := 0; v_levels jsonb := '[]'::jsonb;
   v_bna numeric; v_bna_items jsonb; v_lain numeric; v_lain_items jsonb;
-  v_sub numeric; v_ppn numeric; v_id uuid; v_status text;
+  v_sub numeric; v_ppn numeric; v_id uuid;
 begin
   select * into c from catat_meter where id = p_catat;
   if not found then return null; end if;
@@ -128,10 +128,8 @@ begin
   select * into per from periode where id = c.periode_id;
   select * into s from settings where id = 1;
 
-  select status into v_status from tagihan where periode_id = c.periode_id and pelanggan_id = c.pelanggan_id;
-  if v_status = 'lunas' then
-    return (select id from tagihan where periode_id = c.periode_id and pelanggan_id = c.pelanggan_id);
-  end if;
+  select * into ex from tagihan where periode_id = c.periode_id and pelanggan_id = c.pelanggan_id and jenis = 'air';
+  if found and (ex.status = 'lunas' or ex.terbayar > 0) then return ex.id; end if;
 
   v_tagih := greatest(c.pemakaian, g.min_pakai);
   for r in select * from tarif_level where golongan_id = g.id order by batas_bawah loop
@@ -145,31 +143,25 @@ begin
   end loop;
   v_air := round(v_air);
 
-  select coalesce(sum(nominal), 0),
-         coalesce(jsonb_agg(jsonb_build_object('nama', nama, 'nominal', nominal)), '[]'::jsonb)
+  select coalesce(sum(nominal), 0), coalesce(jsonb_agg(jsonb_build_object('nama', nama, 'nominal', nominal)), '[]'::jsonb)
     into v_bna, v_bna_items
-    from biaya_non_air
-   where aktif and (golongan_id = pel.golongan_id or area_id = pel.area_id);
+    from biaya_non_air where aktif and (golongan_id = pel.golongan_id or area_id = pel.area_id);
 
-  select coalesce(sum(nominal), 0),
-         coalesce(jsonb_agg(jsonb_build_object('nama', nama, 'nominal', nominal)), '[]'::jsonb)
+  select coalesce(sum(nominal), 0), coalesce(jsonb_agg(jsonb_build_object('nama', nama, 'nominal', nominal)), '[]'::jsonb)
     into v_lain, v_lain_items
-    from biaya_lain_pelanggan
-   where pelanggan_id = c.pelanggan_id and periode_id = c.periode_id;
+    from biaya_lain_pelanggan where pelanggan_id = c.pelanggan_id and periode_id = c.periode_id;
 
   v_sub := v_air + v_bna + v_lain;
   v_ppn := round(v_sub * s.ppn_persen / 100);
 
-  insert into tagihan as t (periode_id, pelanggan_id, catat_meter_id, pemakaian, pemakaian_tagih,
-                       biaya_air, biaya_non_air, biaya_lain, ppn, total, rincian, jatuh_tempo, status)
-  values (c.periode_id, c.pelanggan_id, c.id, c.pemakaian, v_tagih, v_air, v_bna, v_lain, v_ppn,
-          v_sub + v_ppn,
+  insert into tagihan as t (periode_id, pelanggan_id, jenis, catat_meter_id, pemakaian, pemakaian_tagih,
+                            biaya_air, biaya_non_air, biaya_lain, ppn, total, rincian, jatuh_tempo, status)
+  values (c.periode_id, c.pelanggan_id, 'air', c.id, c.pemakaian, v_tagih, v_air, v_bna, v_lain, v_ppn, v_sub + v_ppn,
           jsonb_build_object('golongan', g.nama, 'min_pakai', g.min_pakai, 'tarif', v_levels,
                              'non_air', v_bna_items, 'lain', v_lain_items, 'ppn_persen', s.ppn_persen,
-                             'meter_awal', c.meter_awal, 'meter_akhir', c.meter_akhir,
-                             'ganti_meter', c.ganti_meter),
+                             'meter_awal', c.meter_awal, 'meter_akhir', c.meter_akhir, 'ganti_meter', c.ganti_meter),
           per.jatuh_tempo, 'belum_lunas')
-  on conflict (periode_id, pelanggan_id) do update set
+  on conflict (periode_id, pelanggan_id, jenis) do update set
     catat_meter_id = excluded.catat_meter_id, pemakaian = excluded.pemakaian,
     pemakaian_tagih = excluded.pemakaian_tagih, biaya_air = excluded.biaya_air,
     biaya_non_air = excluded.biaya_non_air, biaya_lain = excluded.biaya_lain,
@@ -191,8 +183,8 @@ begin
   select * into s from settings where id = 1;
 
   if tg_op = 'DELETE' then
-    if exists (select 1 from tagihan where catat_meter_id = old.id and status = 'lunas') then
-      raise exception 'Tagihan untuk catatan ini sudah lunas; batalkan pembayaran terlebih dahulu';
+    if exists (select 1 from tagihan where catat_meter_id = old.id and (status = 'lunas' or terbayar > 0)) then
+      raise exception 'Tagihan untuk catatan ini sudah (sebagian) dibayar; batalkan pembayaran terlebih dahulu';
     end if;
     update tagihan set status = 'batal', updated_at = now()
      where catat_meter_id = old.id and status = 'belum_lunas';
@@ -208,10 +200,10 @@ begin
   if tg_op = 'UPDATE' then
     new.periode_id := old.periode_id;
     new.pelanggan_id := old.pelanggan_id;
-    if exists (select 1 from tagihan where catat_meter_id = old.id and status = 'lunas')
+    if exists (select 1 from tagihan where catat_meter_id = old.id and (status = 'lunas' or terbayar > 0))
        and (new.meter_akhir is distinct from old.meter_akhir or new.meter_awal is distinct from old.meter_awal
             or new.ganti_meter is distinct from old.ganti_meter) then
-      raise exception 'Tagihan untuk catatan ini sudah lunas; batalkan pembayaran terlebih dahulu';
+      raise exception 'Tagihan untuk catatan ini sudah (sebagian) dibayar; batalkan pembayaran terlebih dahulu';
     end if;
     if not v_admin then
       new.meter_awal := old.meter_awal;
@@ -291,7 +283,7 @@ begin
     if v_status = 'publish' then perform public.upsert_tagihan(new.id); end if;
   else
     update tagihan set status = 'batal', updated_at = now()
-     where catat_meter_id = new.id and status = 'belum_lunas';
+     where catat_meter_id = new.id and status = 'belum_lunas' and terbayar = 0;
   end if;
   return new;
 end $$;
@@ -310,8 +302,9 @@ language plpgsql security definer set search_path = public as $$
 declare v_pel uuid := coalesce(new.pelanggan_id, old.pelanggan_id);
         v_per uuid := coalesce(new.periode_id, old.periode_id); v_catat uuid;
 begin
-  if exists (select 1 from tagihan where pelanggan_id = v_pel and periode_id = v_per and status = 'lunas') then
-    raise exception 'Tagihan pelanggan pada periode ini sudah lunas';
+  if exists (select 1 from tagihan where pelanggan_id = v_pel and periode_id = v_per and jenis = 'air'
+              and (status = 'lunas' or terbayar > 0)) then
+    raise exception 'Tagihan pelanggan pada periode ini sudah (sebagian) dibayar';
   end if;
   select cm.id into v_catat from catat_meter cm join periode p on p.id = cm.periode_id
    where cm.pelanggan_id = v_pel and cm.periode_id = v_per
@@ -368,12 +361,12 @@ create or replace function public.batalkan_terbit(p_periode uuid) returns void
 language plpgsql security definer set search_path = public as $$
 begin
   if not public.is_admin() then raise exception 'Hanya administrator'; end if;
-  if exists (select 1 from tagihan where periode_id = p_periode and status = 'lunas') then
-    raise exception 'Sudah ada tagihan lunas pada periode ini; batalkan pembayarannya terlebih dahulu';
+  if exists (select 1 from tagihan where periode_id = p_periode and jenis = 'air' and (status = 'lunas' or terbayar > 0)) then
+    raise exception 'Sudah ada tagihan yang (sebagian) dibayar pada periode ini; batalkan pembayarannya terlebih dahulu';
   end if;
-  delete from tagihan t where t.periode_id = p_periode
+  delete from tagihan t where t.periode_id = p_periode and t.jenis = 'air'
      and not exists (select 1 from pembayaran_detail d where d.tagihan_id = t.id);
-  update tagihan set status = 'batal', updated_at = now() where periode_id = p_periode;
+  update tagihan set status = 'batal', updated_at = now() where periode_id = p_periode and jenis = 'air';
   update periode set status = 'draft' where id = p_periode;
 end $$;
 
@@ -390,6 +383,9 @@ begin
   if not public.is_admin() then raise exception 'Hanya administrator'; end if;
   if exists (select 1 from pembayaran_detail d join tagihan t on t.id = d.tagihan_id where t.periode_id = p_periode) then
     raise exception 'Periode ini sudah memiliki pembayaran sehingga tidak bisa dihapus';
+  end if;
+  if exists (select 1 from tagihan where periode_id = p_periode and jenis = 'saldo_awal') then
+    raise exception 'Periode ini berisi tunggakan awal dari aplikasi lama; hapus tunggakan awal tersebut terlebih dahulu';
   end if;
   delete from tagihan where periode_id = p_periode;
   delete from catat_meter where periode_id = p_periode;
@@ -418,23 +414,24 @@ language plpgsql stable security definer set search_path = public as $$
 declare t tagihan;
 begin
   select * into t from tagihan where id = p_tagihan;
-  if not found or t.status <> 'belum_lunas' then return 0; end if;
-  return public.hitung_denda_tanggal(t.jatuh_tempo, coalesce(p_tanggal, public.today_wita()));
+  if not found or t.status <> 'belum_lunas' or t.tanpa_denda then return 0; end if;
+  return greatest(0, public.hitung_denda_tanggal(t.jatuh_tempo, coalesce(p_tanggal, public.today_wita())) - t.denda_terbayar);
 end $$;
 
 -- Tagihan belum lunas seorang pelanggan beserta denda hari ini (untuk loket)
-create or replace function public.tagihan_terbuka(p_pelanggan uuid)
-returns table (id uuid, periode_id uuid, tahun int, bulan int, pemakaian numeric, meter_awal numeric,
-               meter_akhir numeric, biaya_air numeric, biaya_non_air numeric, biaya_lain numeric,
-               ppn numeric, total numeric, jatuh_tempo date, denda numeric, rincian jsonb)
+drop function if exists public.tagihan_terbuka(uuid);
+create function public.tagihan_terbuka(p_pelanggan uuid)
+returns table (id uuid, periode_id uuid, tahun int, bulan int, jenis text, keterangan text, pemakaian numeric,
+               meter_awal numeric, meter_akhir numeric, biaya_air numeric, biaya_non_air numeric, biaya_lain numeric,
+               ppn numeric, total numeric, terbayar numeric, sisa numeric, jatuh_tempo date, denda numeric, rincian jsonb)
 language sql stable as $$
-  select t.id, t.periode_id, p.tahun, p.bulan, t.pemakaian,
+  select t.id, t.periode_id, p.tahun, p.bulan, t.jenis, t.keterangan, t.pemakaian,
          (t.rincian->>'meter_awal')::numeric, (t.rincian->>'meter_akhir')::numeric,
-         t.biaya_air, t.biaya_non_air, t.biaya_lain, t.ppn, t.total, t.jatuh_tempo,
-         public.hitung_denda(t.id), t.rincian
+         t.biaya_air, t.biaya_non_air, t.biaya_lain, t.ppn, t.total, t.terbayar, t.total - t.terbayar,
+         t.jatuh_tempo, public.hitung_denda(t.id), t.rincian
     from public.tagihan t join public.periode p on p.id = t.periode_id
    where t.pelanggan_id = p_pelanggan and t.status = 'belum_lunas'
-   order by p.tahun, p.bulan;
+   order by p.tahun, p.bulan, (t.jenis = 'air');
 $$;
 
 -- ---------------------------------------------------------------------
@@ -458,10 +455,11 @@ begin
                   where pl.id = b.pelanggan_id),
     'petugas', (select nama from profiles where id = b.petugas_id),
     'detail', (select coalesce(json_agg(json_build_object(
-                  'tahun', p.tahun, 'bulan', p.bulan, 'pemakaian', t.pemakaian,
-                  'meter_awal', t.rincian->'meter_awal', 'meter_akhir', t.rincian->'meter_akhir',
+                  'tahun', p.tahun, 'bulan', p.bulan, 'jenis', t.jenis, 'keterangan', t.keterangan,
+                  'pemakaian', t.pemakaian, 'meter_awal', t.rincian->'meter_awal', 'meter_akhir', t.rincian->'meter_akhir',
                   'biaya_air', t.biaya_air, 'biaya_non_air', t.biaya_non_air, 'biaya_lain', t.biaya_lain,
-                  'ppn', t.ppn, 'total', d.nominal, 'denda', d.denda) order by p.tahun, p.bulan), '[]'::json)
+                  'ppn', t.ppn, 'total_tagihan', t.total, 'total', d.nominal, 'denda', d.denda,
+                  'sisa', t.total - t.terbayar) order by p.tahun, p.bulan, (t.jenis = 'air')), '[]'::json)
                from pembayaran_detail d join tagihan t on t.id = d.tagihan_id join periode p on p.id = t.periode_id
                where d.pembayaran_id = b.id),
     'organisasi', (select json_build_object('nama', o.nama, 'area_desa', o.area_desa, 'alamat', o.alamat,
@@ -471,12 +469,14 @@ begin
   return v;
 end $$;
 
+drop function if exists public.bayar_tagihan(uuid[], text, text);
 create or replace function public.bayar_tagihan(p_tagihan_ids uuid[], p_metode text default 'tunai',
-                                                p_bukti_path text default null) returns json
+                                                p_bukti_path text default null, p_jumlah numeric default null) returns json
 language plpgsql security definer set search_path = public as $$
 declare
   s settings; v_ids uuid[]; v_n int; v_npel int; v_pel uuid; v_tgl date := public.today_wita();
-  v_total numeric; v_denda numeric; v_no text; v_id uuid;
+  v_no text; v_id uuid; r record; v_denda numeric; v_pokok numeric; a_denda numeric; a_pokok numeric;
+  v_sisa numeric; v_total_due numeric; v_sum_pokok numeric := 0; v_sum_denda numeric := 0;
 begin
   if not public.has_any_role(array['administrator','keuangan','mitra_loket']::app_role[]) then
     raise exception 'Anda tidak memiliki akses loket pembayaran';
@@ -495,23 +495,42 @@ begin
   end if;
 
   select * into s from settings where id = 1;
-  select sum(total), sum(public.hitung_denda(id, v_tgl)) into v_total, v_denda
-    from tagihan where id = any(v_ids);
+  select sum(total - terbayar + public.hitung_denda(id, v_tgl)) into v_total_due from tagihan where id = any(v_ids);
+  if p_jumlah is not null then
+    if p_jumlah <= 0 then raise exception 'Jumlah pembayaran harus lebih dari 0'; end if;
+    if p_jumlah > v_total_due then raise exception 'Jumlah pembayaran melebihi total tagihan (%)', v_total_due; end if;
+    if p_jumlah < v_total_due and not s.izinkan_cicilan then
+      raise exception 'Pembayaran sebagian tidak diizinkan (aktifkan di Setting)';
+    end if;
+  end if;
+  v_sisa := coalesce(p_jumlah, v_total_due);
 
   v_no := s.prefix_pelanggan || '/' || to_char(now() at time zone 'Asia/Makassar', 'YYYYMM') || '/'
           || lpad(nextval('struk_seq')::text, 6, '0');
-
-  insert into pembayaran (no_struk, pelanggan_id, total_tagihan, denda, fee_loket, total_bayar,
-                          metode, bukti_path, petugas_id)
-  values (v_no, v_pel, v_total, v_denda, s.fee_loket, v_total + v_denda + s.fee_loket,
-          p_metode, p_bukti_path, auth.uid())
+  insert into pembayaran (no_struk, pelanggan_id, total_tagihan, denda, fee_loket, total_bayar, metode, bukti_path, petugas_id)
+  values (v_no, v_pel, 0, 0, s.fee_loket, 0, p_metode, p_bukti_path, auth.uid())
   returning id into v_id;
 
-  insert into pembayaran_detail (pembayaran_id, tagihan_id, nominal, denda)
-  select v_id, id, total, public.hitung_denda(id, v_tgl) from tagihan where id = any(v_ids);
+  -- alokasi dari tagihan terlama; di tiap tagihan denda dibayar lebih dulu
+  for r in select t.* from tagihan t join periode p on p.id = t.periode_id
+            where t.id = any(v_ids) order by p.tahun, p.bulan, (t.jenis = 'air') loop
+    exit when v_sisa <= 0;
+    v_denda := public.hitung_denda(r.id, v_tgl);
+    v_pokok := r.total - r.terbayar;
+    a_denda := least(v_denda, v_sisa); v_sisa := v_sisa - a_denda;
+    a_pokok := least(v_pokok, v_sisa); v_sisa := v_sisa - a_pokok;
+    if a_denda + a_pokok > 0 then
+      insert into pembayaran_detail (pembayaran_id, tagihan_id, nominal, denda) values (v_id, r.id, a_pokok, a_denda);
+      update tagihan set terbayar = terbayar + a_pokok, denda_terbayar = denda_terbayar + a_denda,
+             status = case when terbayar + a_pokok >= total then 'lunas' else 'belum_lunas' end,
+             lunas_at = case when terbayar + a_pokok >= total then now() else null end, updated_at = now()
+       where id = r.id;
+      v_sum_pokok := v_sum_pokok + a_pokok; v_sum_denda := v_sum_denda + a_denda;
+    end if;
+  end loop;
 
-  update tagihan set status = 'lunas', lunas_at = now(), updated_at = now() where id = any(v_ids);
-
+  update pembayaran set total_tagihan = v_sum_pokok, denda = v_sum_denda,
+         total_bayar = v_sum_pokok + v_sum_denda + fee_loket where id = v_id;
   return public.struk_json(v_id);
 end $$;
 
@@ -523,8 +542,12 @@ begin
   update pembayaran set batal = true, dibatalkan_at = now(), dibatalkan_oleh = auth.uid(), alasan_batal = p_alasan
    where id = p_pembayaran and not batal;
   if not found then raise exception 'Pembayaran tidak ditemukan atau sudah dibatalkan'; end if;
-  update tagihan set status = 'belum_lunas', lunas_at = null, updated_at = now()
-   where id in (select tagihan_id from pembayaran_detail where pembayaran_id = p_pembayaran);
+  update tagihan t set terbayar = greatest(0, t.terbayar - d.nominal),
+         denda_terbayar = greatest(0, t.denda_terbayar - d.denda),
+         status = case when t.terbayar - d.nominal >= t.total then 'lunas' else 'belum_lunas' end,
+         lunas_at = case when t.terbayar - d.nominal >= t.total then t.lunas_at else null end, updated_at = now()
+    from pembayaran_detail d
+   where d.pembayaran_id = p_pembayaran and d.tagihan_id = t.id;
 end $$;
 
 -- ---------------------------------------------------------------------
@@ -541,13 +564,11 @@ begin
                  'id', v_per.id, 'tahun', v_per.tahun, 'bulan', v_per.bulan,
                  'status', v_per.status, 'jatuh_tempo', v_per.jatuh_tempo) end,
     'pelanggan_aktif', (select count(*) from public.pelanggan where status = 'aktif'),
-    'tercatat', (select count(*) from public.catat_meter where periode_id = v_per.id),
-    'total_m3', (select coalesce(sum(pemakaian), 0) from public.catat_meter
-                  where periode_id = v_per.id and status <> 'ditolak'),
+    'tercatat', (select count(*) from public.catat_meter where periode_id = v_per.id and status <> 'ditolak'),
+    'total_m3', (select coalesce(sum(pemakaian), 0) from public.catat_meter where periode_id = v_per.id and status <> 'ditolak'),
     'tagihan_periode', (select coalesce(sum(total), 0) from public.tagihan
-                         where periode_id = v_per.id and status <> 'batal'),
-    'bayar_bulan_ini', (select coalesce(sum(total_bayar), 0) from public.pembayaran
-                         where not batal and dibayar_at >= v_bulan_awal),
+                         where periode_id = v_per.id and status <> 'batal' and jenis = 'air'),
+    'bayar_bulan_ini', (select coalesce(sum(total_bayar), 0) from public.pembayaran where not batal and dibayar_at >= v_bulan_awal),
     'transaksi_bulan_ini', (select count(*) from public.pembayaran where not batal and dibayar_at >= v_bulan_awal),
     'menunggak', (select count(distinct pelanggan_id) from public.tagihan
                    where status = 'belum_lunas' and jatuh_tempo < public.today_wita()),
@@ -582,12 +603,12 @@ begin
     'no_pelanggan', pel.no_pelanggan, 'nama', pel.nama,
     'area', (select nama from areas where id = pel.area_id),
     'tagihan', (select coalesce(json_agg(x order by x.tahun desc, x.bulan desc), '[]'::json) from (
-        select p.tahun, p.bulan, t.pemakaian, t.total, t.status, t.jatuh_tempo,
-               public.hitung_denda(t.id) as denda
+        select p.tahun, p.bulan, t.jenis, t.keterangan, t.pemakaian, t.total, t.total - t.terbayar as sisa,
+               t.status, t.jatuh_tempo, public.hitung_denda(t.id) as denda
           from tagihan t join periode p on p.id = t.periode_id
          where t.pelanggan_id = pel.id and t.status <> 'batal'
          order by p.tahun desc, p.bulan desc limit 12) x),
-    'tunggakan', (select coalesce(sum(total + public.hitung_denda(id)), 0) from tagihan
+    'tunggakan', (select coalesce(sum(total - terbayar + public.hitung_denda(id)), 0) from tagihan
                    where pelanggan_id = pel.id and status = 'belum_lunas'),
     'no_aduan', (select no_aduan from settings where id = 1)
   ) into v;
@@ -730,7 +751,7 @@ language sql stable as $$
          where c.pelanggan_id = pl.id and c.status <> 'ditolak' and p.tahun * 12 + p.bulan < per.k
          order by p.tahun * 12 + p.bulan desc limit 3) x) avg3 on true
    where pl.status = 'aktif' or cm.id is not null
-   order by a.nama, pl.no_pelanggan;
+   order by a.nama, pl.urutan nulls last, pl.no_pelanggan;
 $$;
 
 
@@ -755,6 +776,59 @@ begin
 end $$;
 
 -- ---------------------------------------------------------------------
+-- Tunggakan awal & urutan rute
+-- ---------------------------------------------------------------------
+create or replace function public.import_tunggakan_awal(p_periode uuid, p_jatuh_tempo date, p_tanpa_denda boolean,
+                                                        p_rows jsonb) returns int
+language plpgsql security definer set search_path = public as $$
+declare r jsonb; v_pel uuid; v_nom numeric; n int := 0;
+begin
+  if not public.is_admin() then raise exception 'Hanya administrator'; end if;
+  if not exists (select 1 from periode where id = p_periode) then raise exception 'Periode tidak ditemukan'; end if;
+  for r in select * from jsonb_array_elements(p_rows) loop
+    select id into v_pel from pelanggan where no_pelanggan = upper(btrim(r->>'no_pelanggan'));
+    if v_pel is null then raise exception 'No. pelanggan % tidak ditemukan', r->>'no_pelanggan'; end if;
+    v_nom := (r->>'nominal')::numeric;
+    if v_nom is null or v_nom <= 0 then raise exception 'Nominal untuk % harus lebih dari 0', r->>'no_pelanggan'; end if;
+    if exists (select 1 from tagihan where periode_id = p_periode and pelanggan_id = v_pel and jenis = 'saldo_awal' and terbayar > 0) then
+      raise exception 'Tunggakan awal % sudah (sebagian) dibayar sehingga tidak bisa ditimpa', r->>'no_pelanggan';
+    end if;
+    insert into tagihan (periode_id, pelanggan_id, jenis, pemakaian, pemakaian_tagih, biaya_air, biaya_non_air,
+                         biaya_lain, ppn, total, rincian, jatuh_tempo, status, tanpa_denda, keterangan)
+    values (p_periode, v_pel, 'saldo_awal', 0, 0, 0, 0, v_nom, 0, v_nom, jsonb_build_object('saldo_awal', true),
+            p_jatuh_tempo, 'belum_lunas', p_tanpa_denda, nullif(btrim(r->>'keterangan'), ''))
+    on conflict (periode_id, pelanggan_id, jenis) do update set
+      biaya_lain = excluded.biaya_lain, total = excluded.total, jatuh_tempo = excluded.jatuh_tempo,
+      tanpa_denda = excluded.tanpa_denda, keterangan = excluded.keterangan, status = 'belum_lunas', updated_at = now();
+    n := n + 1;
+  end loop;
+  return n;
+end $$;
+
+create or replace function public.hapus_tunggakan_awal(p_tagihan uuid) returns void
+language plpgsql security definer set search_path = public as $$
+begin
+  if not public.is_admin() then raise exception 'Hanya administrator'; end if;
+  if exists (select 1 from tagihan where id = p_tagihan and terbayar > 0) then
+    raise exception 'Tunggakan ini sudah (sebagian) dibayar; batalkan pembayarannya terlebih dahulu';
+  end if;
+  delete from tagihan t where t.id = p_tagihan and t.jenis = 'saldo_awal'
+     and not exists (select 1 from pembayaran_detail d where d.tagihan_id = t.id);
+  if not found then
+    update tagihan set status = 'batal', updated_at = now() where id = p_tagihan and jenis = 'saldo_awal';
+  end if;
+end $$;
+
+create or replace function public.simpan_urutan(p_ids uuid[]) returns void
+language plpgsql security definer set search_path = public as $$
+begin
+  if not public.has_any_role(array['administrator','kelola_pelanggan']::app_role[]) then
+    raise exception 'Tidak punya akses';
+  end if;
+  update pelanggan pl set urutan = x.i from unnest(p_ids) with ordinality as x(id, i) where pl.id = x.id;
+end $$;
+
+-- ---------------------------------------------------------------------
 -- Log perubahan
 -- ---------------------------------------------------------------------
 create or replace function public.trg_audit() returns trigger
@@ -775,7 +849,7 @@ declare t text;
 begin
   foreach t in array array['pelanggan','catat_meter','pembayaran','tarif_level','biaya_non_air','golongan',
                            'areas','area_petugas','settings','organization','user_roles','profiles','kas',
-                           'periode','biaya_lain_pelanggan','setoran'] loop
+                           'periode','biaya_lain_pelanggan','setoran','meter_induk','rekap_historis'] loop
     execute format('drop trigger if exists audit_%1$s on public.%1$I', t);
     execute format('create trigger audit_%1$s after insert or update or delete on public.%1$I
                     for each row execute function public.trg_audit()', t);

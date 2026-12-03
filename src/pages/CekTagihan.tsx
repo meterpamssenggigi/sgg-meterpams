@@ -3,12 +3,14 @@ import { ErrorBox, StatusPill } from '../components/ui'
 import { Icon } from '../components/Icon'
 import { useAsync } from '../lib/hooks'
 import { rpc, errMsg } from '../lib/supabase'
-import { angka, periodeLabel, rupiah, tanggal } from '../lib/format'
+import { angka, labelTagihan, rupiah, tanggal } from '../lib/format'
+import { useQueryParams } from '../lib/router'
 import { normalizeHp } from '../lib/config'
 
 export function CekTagihan() {
   const info = useAsync(() => rpc<any>('info_publik'), [])
-  const [no, setNo] = useState('')
+  const qp = useQueryParams()
+  const [no, setNo] = useState((qp.get('no') ?? '').toUpperCase())
   const [hp4, setHp4] = useState('')
   const [hasil, setHasil] = useState<any>(null)
   const [err, setErr] = useState('')
@@ -52,8 +54,8 @@ export function CekTagihan() {
               <table className="tbl">
                 <thead><tr><th>Periode</th><th className="num">m³</th><th className="num">Tagihan</th><th>Jatuh tempo</th><th>Status</th></tr></thead>
                 <tbody>{hasil.tagihan.map((t: any, i: number) => (
-                  <tr key={i}><td>{periodeLabel(t.tahun, t.bulan, true)}</td><td className="num">{angka(t.pemakaian)}</td>
-                    <td className="num">{rupiah(t.total)}{Number(t.denda) > 0 && <div className="tiny red">+ denda {rupiah(t.denda)}</div>}</td>
+                  <tr key={i}><td style={{ whiteSpace: 'normal' }}>{labelTagihan(t, true)}</td><td className="num">{t.jenis === 'saldo_awal' ? '-' : angka(t.pemakaian)}</td>
+                    <td className="num">{rupiah(t.total)}{t.status === 'belum_lunas' && Number(t.sisa) < Number(t.total) && <div className="tiny blue">sisa {rupiah(t.sisa)}</div>}{Number(t.denda) > 0 && <div className="tiny red">+ denda {rupiah(t.denda)}</div>}</td>
                     <td>{tanggal(t.jatuh_tempo)}</td><td><StatusPill status={t.status} /></td></tr>
                 ))}</tbody>
               </table>

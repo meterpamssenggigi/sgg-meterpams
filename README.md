@@ -19,7 +19,12 @@ log perubahan, dan halaman publik **Cek Tagihan** untuk pelanggan.
    2. `supabase/migrations/0002_functions.sql`
    3. `supabase/migrations/0003_views_rls.sql`
    4. `supabase/migrations/0004_storage.sql`
-   5. `supabase/seed.sql` (area *Dusun Senggigi*, golongan *Rumah Tangga*, tarif **contoh**)
+   5. `supabase/migrations/0005_perbaikan.sql`
+   6. `supabase/migrations/0006_fitur_lanjutan.sql`
+   7. `supabase/seed.sql` (area *Dusun Senggigi*, golongan *Rumah Tangga*, tarif **contoh**)
+
+   > **Sudah memasang versi sebelumnya?** Cukup jalankan file yang belum pernah dijalankan (mis. `0005` lalu `0006`).
+   > Semua file aman dijalankan ulang.
 3. Buat **administrator pertama** (ganti nama, nomor HP, password):
    ```sql
    select public.bootstrap_admin('Dodiy Fahmeyzan', '082350020776', 'GantiPasswordIni');
@@ -66,6 +71,18 @@ npm run build
    supaya pencatatan berikutnya langsung menyambung.
 6. **Admin → Data Meter → +**: buat periode bulan berjalan. Petugas mulai mencatat dari menu **Catat Meter**.
 
+## 4b. Pindah dari aplikasi lama (urutan yang disarankan)
+
+1. **Tentukan bulan pindah**, mis. Januari 2027. Mulai bulan itu catat meter & pembayaran **hanya** di aplikasi ini.
+2. **Admin → Import Data → Pelanggan**: isi `meter_awal` dengan angka meter **terakhir** di aplikasi lama, dan `urutan` bila ingin langsung sesuai rute.
+3. **Admin → Data Meter → +**: buat periode bulan pindah.
+4. **Admin → Import Data → Tunggakan**: unggah sisa utang tiap pelanggan dari aplikasi lama (no_pelanggan, nominal, keterangan),
+   pilih periode tadi, centang *Tanpa denda* bila utang lama tidak didenda. Muncul di loket sebagai **"Tunggakan lama"**.
+5. (Opsional) **Import Data → Rekap lama**: ringkasan per bulan 2024–2026 dari aplikasi lama, supaya **Laporan → Tahunan** lengkap.
+6. **Admin → Area → Atur rute**: susun urutan rumah sesuai jalur petugas.
+7. Cetak **kartu pelanggan** (Data Pelanggan → ikon kartu) dan bagikan; QR-nya untuk cek tagihan & mempercepat loket.
+8. **Admin → Backup Data** setiap akhir bulan.
+
 ## 5. Cara kerja
 
 | Hal | Aturan |
@@ -77,7 +94,12 @@ npm run build
 | Denda | Dihitung saat bayar. *Bulanan*: nominal × jumlah bulan terlambat (telat 1 hari = 1 bulan) bila "Denda × bulan" aktif, selain itu flat sekali. *Harian*: nominal × jumlah hari terlambat. |
 | Validasi meter | Angka lebih kecil dari bulan lalu ditolak, kecuali dicentang **Ganti meter**. Pemakaian > 3× rata-rata 3 bulan (bisa diatur), pemakaian 0, atau ganti meter masuk menu **Konfirmasi** dan belum ditagih sampai disetujui admin. |
 | Offline | Catatan meter disimpan di HP (IndexedDB) saat tidak ada sinyal dan terkirim otomatis begitu online. |
-| Loket | Bisa bayar beberapa bulan sekaligus (berurutan dari yang terlama). Nomor struk unik. Pembatalan hanya oleh admin dan wajib beralasan. Pembayaran tidak pernah dihapus. |
+| Loket | Bisa bayar beberapa bulan sekaligus (berurutan dari yang terlama). Nomor struk unik. Pembatalan hanya oleh admin dan wajib beralasan. Pembayaran tidak pernah dihapus. Bisa cari dengan scan QR kartu (kamera Chrome Android atau alat scanner USB). |
+| Cicilan | Bila diaktifkan di Setting, pelanggan bisa membayar sebagian. Uang dipakai untuk tagihan terlama dulu (denda dulu, lalu pokok). Struk bertanda **CICILAN** dan menampilkan sisa. |
+| Tunggakan lama | Utang dari aplikasi sebelumnya, diimpor per pelanggan. Tidak masuk total tagihan periode, tapi ikut di loket, penagihan, cek tagihan, dan laporan. Bisa tanpa denda. |
+| Rute | Urutan rumah di halaman Catat Meter mengikuti **Area → Atur rute**. |
+| Meter induk | Isi angka meter sumber per periode (Data Meter → Meter induk) → **Laporan → Hilang** menampilkan air yang hilang (bocor/sambungan liar). |
+| Backup | **Admin → Backup Data** mengunduh semua tabel ke satu file Excel. Ada pengingat bila lebih dari 30 hari belum backup. |
 | Struk | Format thermal 58 mm lewat dialog Cetak browser. Untuk printer Bluetooth di Android, pakai aplikasi layanan cetak (mis. RawBT). Ada menu Tes Cetak. |
 | Kas | Pembayaran pelanggan masuk kas otomatis. Pengeluaran/pemasukan lain dicatat manual (bisa dengan foto nota). |
 | Cek tagihan publik | `…/#/cek`. Pelanggan memasukkan no. pelanggan + 4 digit akhir no. HP. Bisa dimatikan di Setting. |
@@ -85,7 +107,8 @@ npm run build
 
 ## 6. Backup
 
-- Supabase **Database → Backups** (paket berbayar), atau secara manual: setiap laporan bisa diekspor ke Excel.
+- **Admin → Backup Data**: satu klik, semua tabel ke satu file Excel. Lakukan minimal sebulan sekali dan simpan di Google Drive/flashdisk.
+- Supabase **Database → Backups** tersedia di paket berbayar.
 - Proyek Supabase gratis akan di-*pause* bila lama tidak dipakai. Cukup buka dashboard Supabase dan klik *Restore*.
 
 ## 7. Struktur proyek

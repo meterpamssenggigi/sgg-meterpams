@@ -295,3 +295,20 @@ table.tbl { width: 100%; border-collapse: collapse; font-size: 13.5px; }
   body.print-receipt { margin: 0; }
 }
 @page { margin: 8mm; }
+
+/* v1.1 */
+.rot-up { transform: rotate(-90deg); }
+.rot-down { transform: rotate(90deg); }
+.kartu-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(320px, 1fr)); gap: 12px; }
+.kartu { background: #fff; border-radius: 12px; border: 1px solid var(--line); overflow: hidden; display: flex; flex-direction: column; break-inside: avoid; page-break-inside: avoid; }
+.kartu-head { background: var(--blue); color: #fff; padding: 8px 12px; display: flex; align-items: center; gap: 8px; }
+.kartu-head img { width: 28px; height: 28px; border-radius: 6px; background: #fff; }
+.kartu-body { display: flex; gap: 12px; padding: 10px 12px; align-items: center; }
+.kartu-body img.qr { width: 110px; height: 110px; image-rendering: pixelated; }
+.kartu-no { font-size: 20px; font-weight: 800; letter-spacing: .5px; color: var(--navy); }
+.kartu-foot { font-size: 10.5px; color: var(--muted); padding: 0 12px 8px; }
+@media print {
+  .kartu-grid { grid-template-columns: repeat(2, 85.6mm); gap: 6mm; justify-content: center; }
+  .kartu { width: 85.6mm; height: 54mm; border: 1px solid #999; border-radius: 3mm; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+  .kartu-body img.qr { width: 30mm; height: 30mm; }
+}

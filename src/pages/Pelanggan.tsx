@@ -3,7 +3,7 @@ import { Chip, Fab, Field, HBars, Loadable, Modal, PageBar, SearchBox, Spinner, 
 import { Icon } from '../components/Icon'
 import { useAsync } from '../lib/hooks'
 import { supabase, q, rpc } from '../lib/supabase'
-import { angka, periodeLabel, rupiah, tanggal } from '../lib/format'
+import { angka, labelTagihan, periodeLabel, rupiah, tanggal } from '../lib/format'
 import { tampilHp } from '../lib/config'
 import { navigate } from '../lib/router'
 import { useAuth } from '../lib/auth'
@@ -32,7 +32,10 @@ export function PelangganList() {
   return (
     <>
       <PageBar title="Data Pelanggan" subtitle={`${list.length} pelanggan`}
-        right={boleh ? <button className="icon-btn light" onClick={() => navigate('/pelanggan/import')} title="Import Excel"><Icon name="upload" /></button> : undefined} />
+        right={<>
+          <button className="icon-btn light" onClick={() => navigate('/pelanggan/kartu' + (area ? '?area=' + area : ''))} title="Cetak kartu pelanggan"><Icon name="tag" /></button>
+          {boleh && <button className="icon-btn light" onClick={() => navigate('/pelanggan/import')} title="Import Excel"><Icon name="upload" /></button>}
+        </>} />
       <div className="content">
         <SearchBox value={cari} onChange={setCari} placeholder="Cari nama / no. pelanggan / alamat" />
         <div className="chips">
@@ -122,7 +125,7 @@ export function PelangganForm({ p, onClose, onSaved }: { p: Partial<Pel>; onClos
 }
 
 export function PelangganDetail({ params }: { params: Record<string, string> }) {
-  const { hasAny, settings, org } = useAuth()
+  const { hasAny, hasRole, settings, org } = useAuth()
   const id = params.id
   const state = useAsync(async () => {
     const [p, tagihan, catat] = await Promise.all([
@@ -149,7 +152,7 @@ export function PelangganDetail({ params }: { params: Record<string, string> }) 
       <div className="content">
         <Loadable state={state}>{({ p, tagihan, catat }) => {
           const belum = tagihan.filter((t) => t.status === 'belum_lunas')
-          const totalBelum = belum.reduce((s, t) => s + Number(t.total), 0)
+          const totalBelum = belum.reduce((s, t) => s + Number(t.sisa), 0)
           const grafik = [...catat].reverse().slice(-12).map((c) => ({ label: periodeLabel(c.tahun, c.bulan, true), value: Number(c.pemakaian) }))
           return (
             <>
@@ -172,6 +175,7 @@ export function PelangganDetail({ params }: { params: Record<string, string> }) 
                   {belum.length > 0 && hasAny(['administrator', 'keuangan', 'mitra_loket']) && <button className="btn sm primary" onClick={() => navigate('/loket/' + p.id)}><Icon name="store" size={16} /> Bayar</button>}
                   {belum.length > 0 && settings?.cetak_belum_lunas && <button className="btn sm" onClick={() => navigate('/cetak-tagihan/' + p.id)}><Icon name="printer" size={16} /> Cetak tagihan</button>}
                   {hasAny(['administrator', 'kelola_pelanggan', 'keuangan']) && <button className="btn sm" onClick={() => setBiaya(true)}><Icon name="plus" size={16} /> Biaya lain</button>}
+                  <button className="btn sm" onClick={() => navigate('/pelanggan/kartu?id=' + p.id)}><Icon name="tag" size={16} /> Kartu QR</button>
                 </div>
               </div>
               <div className="stats">
@@ -184,19 +188,25 @@ export function PelangganDetail({ params }: { params: Record<string, string> }) 
               <h2>Riwayat tagihan</h2>
               <div className="table-wrap">
                 <table className="tbl">
-                  <thead><tr><th>Periode</th><th className="num">Meter</th><th className="num">m³</th><th className="num">Total</th><th>Jatuh tempo</th><th>Status</th></tr></thead>
+                  <thead><tr><th>Periode</th><th className="num">Meter</th><th className="num">m³</th><th className="num">Total</th><th className="num">Sisa</th><th>Jatuh tempo</th><th>Status</th>{hasRole('administrator') && <th />}</tr></thead>
                   <tbody>
                     {tagihan.map((t) => (
                       <tr key={t.id}>
-                        <td>{periodeLabel(t.tahun, t.bulan, true)}</td>
-                        <td className="num">{angka(t.rincian?.meter_awal)} → {angka(t.rincian?.meter_akhir)}</td>
-                        <td className="num">{angka(t.pemakaian)}</td>
+                        <td>{labelTagihan(t, true)}</td>
+                        <td className="num">{t.jenis === 'saldo_awal' ? '-' : <>{angka(t.rincian?.meter_awal)} → {angka(t.rincian?.meter_akhir)}</>}</td>
+                        <td className="num">{t.jenis === 'saldo_awal' ? '-' : angka(t.pemakaian)}</td>
                         <td className="num">{rupiah(t.total)}</td>
+                        <td className="num">{t.status === 'lunas' ? '-' : rupiah(t.sisa)}</td>
                         <td>{tanggal(t.jatuh_tempo)}</td>
-                        <td><StatusPill status={t.status} /></td>
+                        <td><StatusPill status={t.status === 'belum_lunas' && Number(t.terbayar) > 0 ? 'sebagian' : t.status} /></td>
+                        {hasRole('administrator') && <td>{t.jenis === 'saldo_awal' && Number(t.terbayar) === 0 && (
+                          <button className="icon-btn" title="Hapus tunggakan lama" onClick={async () => {
+                            if (!confirm('Hapus tunggakan lama ini?')) return
+                            try { await rpc('hapus_tunggakan_awal', { p_tagihan: t.id }); toast('Tunggakan lama dihapus'); state.reload() } catch (e) { toastErr(e) }
+                          }}><Icon name="trash" size={16} /></button>)}</td>}
                       </tr>
                     ))}
-                    {tagihan.length === 0 && <tr><td colSpan={6} className="muted">Belum ada tagihan</td></tr>}
+                    {tagihan.length === 0 && <tr><td colSpan={7} className="muted">Belum ada tagihan</td></tr>}
                   </tbody>
                 </table>
               </div>

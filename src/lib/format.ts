@@ -46,3 +46,9 @@ export function nowWita(): { tahun: number; bulan: number } {
 export function inisial(nama: string): string {
   return nama.split(/\s+/).filter(Boolean).slice(0, 2).map((s) => s[0]?.toUpperCase()).join('')
 }
+
+/** label baris tagihan: periode, atau "Tunggakan lama" untuk saldo awal dari aplikasi lama */
+export function labelTagihan(t: { tahun: number; bulan: number; jenis?: string | null; keterangan?: string | null }, pendek = false): string {
+  if (t.jenis === 'saldo_awal') return `Tunggakan lama${t.keterangan ? ` (${t.keterangan})` : ''}`
+  return periodeLabel(t.tahun, t.bulan, pendek)
+}

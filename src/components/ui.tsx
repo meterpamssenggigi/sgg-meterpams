@@ -290,7 +290,7 @@ export function HBars({ data, format = (n: number) => String(n) }: { data: { lab
 export function StatusPill({ status }: { status: string }) {
   const map: Record<string, [string, string]> = {
     publish: ['Publish', 'green'], draft: ['Draft', 'gray'], ditutup: ['Ditutup', 'navy'],
-    lunas: ['Lunas', 'green'], belum_lunas: ['Belum lunas', 'red'], batal: ['Batal', 'gray'],
+    lunas: ['Lunas', 'green'], belum_lunas: ['Belum lunas', 'red'], batal: ['Batal', 'gray'], sebagian: ['Dibayar sebagian', 'orange'],
     ok: ['OK', 'green'], perlu_konfirmasi: ['Perlu konfirmasi', 'orange'], dikonfirmasi: ['Dikonfirmasi', 'blue'],
     ditolak: ['Ditolak', 'red'], aktif: ['Aktif', 'green'], nonaktif: ['Nonaktif', 'gray'], putus: ['Putus', 'red'],
     diingatkan: ['Diingatkan', 'blue'], janji_bayar: ['Janji bayar', 'orange'], putus_sementara: ['Putus sementara', 'red'],

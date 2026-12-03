@@ -76,6 +76,7 @@ function Konfigurasi() {
         <label className="check"><input type="checkbox" checked={f.publik_cek_tagihan} onChange={(e) => set('publik_cek_tagihan', e.target.checked)} /> Pelanggan bisa cek tagihan sendiri (halaman publik)</label>
         <label className="check"><input type="checkbox" checked={f.wajib_foto} onChange={(e) => set('wajib_foto', e.target.checked)} /> Wajib foto saat catat meter</label>
         <label className="check"><input type="checkbox" checked={f.cetak_belum_lunas} onChange={(e) => set('cetak_belum_lunas', e.target.checked)} /> Izinkan cetak lembar tagihan belum lunas</label>
+        <label className="check"><input type="checkbox" checked={Boolean(f.izinkan_cicilan)} onChange={(e) => set('izinkan_cicilan', e.target.checked)} /> Izinkan pembayaran sebagian (cicilan) di loket</label>
       </div>
       <div className="card">
         <div className="grid2">

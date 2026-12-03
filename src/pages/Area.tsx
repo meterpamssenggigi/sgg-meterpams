@@ -4,6 +4,7 @@ import { Icon } from '../components/Icon'
 import { useAsync } from '../lib/hooks'
 import { supabase, q } from '../lib/supabase'
 import { inisial, rupiah } from '../lib/format'
+import { navigate } from '../lib/router'
 
 interface A { id: string; nama: string; kode: string | null; keterangan: string | null; jumlah_pelanggan: number; petugas: { id: string; nama: string }[] }
 
@@ -55,6 +56,7 @@ export function Area() {
                   <button className="btn navy sm" onClick={() => setEdit(a)}><Icon name="edit" size={16} /> Edit</button>
                   <button className="btn primary sm" onClick={() => setBna(a)}><Icon name="info" size={16} /> Biaya Non Air</button>
                   <button className="btn sm" onClick={() => setPetugas(a)}><Icon name="plus" size={16} /> Petugas</button>
+                  <button className="btn sm" onClick={() => navigate('/admin/rute/' + a.id)}><Icon name="map" size={16} /> Atur rute</button>
                 </div>
               </div>
             </div>

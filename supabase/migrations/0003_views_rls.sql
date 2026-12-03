@@ -10,7 +10,8 @@ select p.*, coalesce(array_agg(ur.role order by ur.role) filter (where ur.role i
   from public.profiles p left join public.user_roles ur on ur.user_id = p.id
  group by p.id;
 
-create or replace view public.v_pelanggan with (security_invoker = true) as
+drop view if exists public.v_pelanggan;
+create view public.v_pelanggan with (security_invoker = true) as
 select pl.*, a.nama as area_nama, g.nama as golongan_nama, g.kode as golongan_kode
   from public.pelanggan pl
   join public.areas a on a.id = pl.area_id
@@ -39,30 +40,36 @@ select cm.*, pl.no_pelanggan, pl.nama as pelanggan_nama, pl.alamat, pl.area_id, 
   join public.periode p on p.id = cm.periode_id
   left join public.profiles pr on pr.id = cm.petugas_id;
 
-create or replace view public.v_tagihan with (security_invoker = true) as
-select t.*, pl.no_pelanggan, pl.nama as pelanggan_nama, pl.alamat, pl.no_hp, pl.area_id,
+drop view if exists public.v_tagihan;
+create view public.v_tagihan with (security_invoker = true) as
+select t.*, t.total - t.terbayar as sisa, pl.no_pelanggan, pl.nama as pelanggan_nama, pl.alamat, pl.no_hp, pl.area_id,
        a.nama as area_nama, p.tahun, p.bulan
   from public.tagihan t
   join public.pelanggan pl on pl.id = t.pelanggan_id
   join public.areas a on a.id = pl.area_id
   join public.periode p on p.id = t.periode_id;
 
-create or replace view public.v_rekap_periode with (security_invoker = true) as
+drop view if exists public.v_rekap_periode;
+create view public.v_rekap_periode with (security_invoker = true) as
 select p.*,
-       (select count(*) from public.pelanggan where status = 'aktif') as pelanggan_aktif,
-       count(distinct cm.id) as tercatat,
+       greatest(count(distinct cm.id) filter (where cm.status <> 'ditolak'),
+                (select count(*) from public.pelanggan pl where pl.status = 'aktif'
+                  and pl.created_at < (make_date(p.tahun, p.bulan, 1) + interval '1 month'))) as pelanggan_aktif,
+       count(distinct cm.id) filter (where cm.status <> 'ditolak') as tercatat,
        count(distinct cm.id) filter (where cm.status = 'perlu_konfirmasi') as perlu_konfirmasi,
        coalesce(sum(cm.pemakaian) filter (where cm.status <> 'ditolak'), 0) as total_m3,
-       (select coalesce(sum(total), 0) from public.tagihan t where t.periode_id = p.id and t.status <> 'batal') as total_tagihan,
-       (select count(*) from public.tagihan t where t.periode_id = p.id and t.status = 'lunas') as jumlah_lunas,
-       (select coalesce(sum(total), 0) from public.tagihan t where t.periode_id = p.id and t.status = 'lunas') as total_lunas
+       (select coalesce(sum(total), 0) from public.tagihan t where t.periode_id = p.id and t.status <> 'batal' and t.jenis = 'air') as total_tagihan,
+       (select count(*) from public.tagihan t where t.periode_id = p.id and t.status = 'lunas' and t.jenis = 'air') as jumlah_lunas,
+       (select coalesce(sum(total), 0) from public.tagihan t where t.periode_id = p.id and t.status = 'lunas' and t.jenis = 'air') as total_lunas,
+       (select count(*) from public.tagihan t where t.periode_id = p.id and t.jenis = 'saldo_awal' and t.status <> 'batal') as jumlah_saldo_awal
   from public.periode p
   left join public.catat_meter cm on cm.periode_id = p.id
  group by p.id;
 
-create or replace view public.v_tunggakan with (security_invoker = true) as
+drop view if exists public.v_tunggakan;
+create view public.v_tunggakan with (security_invoker = true) as
 select pl.id as pelanggan_id, pl.no_pelanggan, pl.nama, pl.alamat, pl.no_hp, pl.area_id, a.nama as area_nama,
-       count(t.id) as jumlah_bulan, sum(t.total) as total_tunggakan, min(t.jatuh_tempo) as jatuh_tempo_tertua,
+       count(t.id) as jumlah_bulan, sum(t.total - t.terbayar) as total_tunggakan, min(t.jatuh_tempo) as jatuh_tempo_tertua,
        (select pg.status from public.penagihan_log pg where pg.pelanggan_id = pl.id order by pg.created_at desc limit 1) as status_penagihan,
        (select pg.created_at from public.penagihan_log pg where pg.pelanggan_id = pl.id order by pg.created_at desc limit 1) as terakhir_ditagih
   from public.tagihan t
@@ -108,6 +115,12 @@ select pr.id as petugas_id, pr.nama,
  where exists (select 1 from public.pembayaran b where b.petugas_id = pr.id)
     or exists (select 1 from public.setoran s where s.petugas_id = pr.id);
 
+create or replace view public.v_kehilangan_air with (security_invoker = true) as
+select p.id as periode_id, p.tahun, p.bulan, mi.angka_awal, mi.angka_akhir, mi.volume as produksi,
+       coalesce((select sum(cm.pemakaian) from public.catat_meter cm where cm.periode_id = p.id and cm.status <> 'ditolak'), 0) as terjual,
+       (select count(*) from public.catat_meter cm where cm.periode_id = p.id and cm.status <> 'ditolak') as tercatat
+  from public.periode p join public.meter_induk mi on mi.periode_id = p.id;
+
 create or replace view public.v_audit_logs with (security_invoker = true) as
 select l.*, p.nama as user_nama from public.audit_logs l left join public.profiles p on p.id = l.user_id;
 
@@ -120,7 +133,7 @@ begin
   foreach t in array array['organization','settings','profiles','user_roles','areas','area_petugas','golongan',
                            'tarif_level','biaya_non_air','biaya_lain_master','pelanggan','periode','catat_meter',
                            'biaya_lain_pelanggan','tagihan','pembayaran','pembayaran_detail','kas','setoran',
-                           'penagihan_log','audit_logs'] loop
+                           'penagihan_log','audit_logs','meter_induk','rekap_historis'] loop
     execute format('alter table public.%I enable row level security', t);
   end loop;
 end $$;
@@ -139,7 +152,8 @@ do $$
 declare t text;
 begin
   foreach t in array array['organization','settings','user_roles','areas','area_petugas','golongan',
-                           'tarif_level','biaya_non_air','biaya_lain_master','periode'] loop
+                           'tarif_level','biaya_non_air','biaya_lain_master','periode',
+                           'meter_induk','rekap_historis'] loop
     perform pg_temp.reset_policies(t);
     execute format('create policy baca on public.%I for select to authenticated using (public.is_active_user())', t);
     execute format('create policy tulis_admin on public.%I for all to authenticated using (public.is_admin()) with check (public.is_admin())', t);

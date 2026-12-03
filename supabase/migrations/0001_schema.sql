@@ -315,3 +315,43 @@ create table if not exists public.audit_logs (
   created_at timestamptz not null default now()
 );
 create index if not exists audit_logs_waktu_idx on public.audit_logs(created_at desc);
+
+-- ---------------------------------------------------------------------
+-- Tambahan v1.1 (tunggakan awal, cicilan, rute, meter induk, rekap lama)
+-- ---------------------------------------------------------------------
+alter table public.tagihan add column if not exists jenis text not null default 'air';
+alter table public.tagihan add column if not exists terbayar numeric(14,2) not null default 0;
+alter table public.tagihan add column if not exists denda_terbayar numeric(14,2) not null default 0;
+alter table public.tagihan add column if not exists tanpa_denda boolean not null default false;
+alter table public.tagihan add column if not exists keterangan text;
+do $$ begin
+  alter table public.tagihan add constraint tagihan_jenis_check check (jenis in ('air', 'saldo_awal'));
+exception when duplicate_object then null; end $$;
+alter table public.tagihan drop constraint if exists tagihan_periode_id_pelanggan_id_key;
+create unique index if not exists tagihan_periode_pelanggan_jenis_key on public.tagihan (periode_id, pelanggan_id, jenis);
+
+
+alter table public.pelanggan add column if not exists urutan int;
+alter table public.settings add column if not exists izinkan_cicilan boolean not null default false;
+
+create table if not exists public.meter_induk (
+  periode_id  uuid primary key references public.periode(id) on delete cascade,
+  angka_awal  numeric(14,3) not null,
+  angka_akhir numeric(14,3) not null,
+  volume      numeric(14,3) generated always as (angka_akhir - angka_awal) stored,
+  catatan     text,
+  updated_at  timestamptz not null default now(),
+  check (angka_akhir >= angka_awal)
+);
+
+create table if not exists public.rekap_historis (
+  tahun         int not null check (tahun between 2000 and 2100),
+  bulan         int not null check (bulan between 1 and 12),
+  transaksi     int not null default 0,
+  total_bayar   numeric(14,2) not null default 0,
+  total_tagihan numeric(14,2) not null default 0,
+  total_m3      numeric(14,3) not null default 0,
+  catatan       text,
+  primary key (tahun, bulan)
+);
+
