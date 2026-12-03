@@ -165,6 +165,8 @@ h3 { font-size: 15px; margin: 14px 0 6px; }
 .input-group { display: flex; align-items: stretch; border: 1.5px solid var(--line); border-radius: 10px; overflow: hidden; background: #fff; }
 .input-group > .ig-icon { background: var(--blue); color: #fff; width: 54px; display: grid; place-items: center; }
 .input-group input { border: none !important; flex: 1; padding: 12px; min-height: 50px; outline: none; box-shadow: none !important; }
+.input-group input { color: var(--text); background: #fff; }
+.input-group input::placeholder { color: #8a99a8; }
 .input-group button { border: none; background: var(--blue); color: #fff; width: 54px; }
 
 .search-box { display: flex; align-items: center; gap: 8px; background: #fff; border: 1.5px solid var(--line); border-radius: 10px; padding: 0 12px; color: var(--muted); flex: 1; }
