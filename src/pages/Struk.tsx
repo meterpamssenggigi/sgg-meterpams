@@ -1,0 +1,200 @@
+import { useEffect, type ReactNode } from 'react'
+import { PageBar, Spinner, ErrorBox, toast, toastErr } from '../components/ui'
+import { Icon } from '../components/Icon'
+import { useAsync } from '../lib/hooks'
+import { rpc, supabase, q } from '../lib/supabase'
+import { angka, periodeLabel, rupiah, tanggal, tanggalJam } from '../lib/format'
+import { useQueryParams, navigate } from '../lib/router'
+import { useAuth } from '../lib/auth'
+import { waLink } from '../lib/wa'
+
+/** aktifkan mode cetak struk 58mm selama halaman terbuka */
+function usePrintReceipt() {
+  useEffect(() => {
+    const style = document.createElement('style')
+    style.textContent = '@media print { @page { size: 58mm auto; margin: 0; } }'
+    document.head.appendChild(style)
+    document.body.classList.add('print-receipt')
+    return () => { style.remove(); document.body.classList.remove('print-receipt') }
+  }, [])
+}
+
+const LR = ({ l, r, b }: { l: ReactNode; r: ReactNode; b?: boolean }) => <div className={`lr ${b ? 'b' : ''}`}><span>{l}</span><span>{r}</span></div>
+
+function Kop({ org }: { org: any }) {
+  return (
+    <>
+      <div className="c b big">{org?.nama ?? 'KPSPAMS'}</div>
+      <div className="c">{org?.area_desa}</div>
+      {org?.alamat && <div className="c">{org.alamat}</div>}
+      <div className="hr" />
+    </>
+  )
+}
+
+export function Struk({ params }: { params: Record<string, string> }) {
+  usePrintReceipt()
+  const qp = useQueryParams()
+  const { hasRole } = useAuth()
+  const state = useAsync(() => rpc<any>('struk_json', { p_pembayaran: params.id }), [params.id])
+  useEffect(() => {
+    if (state.data && qp.get('cetak') === '1') { const t = setTimeout(() => window.print(), 400); return () => clearTimeout(t) }
+  }, [state.data])
+
+  if (state.error) return <><PageBar title="Struk" /><div className="content"><ErrorBox error={state.error} /></div></>
+  if (!state.data) return <><PageBar title="Struk" /><Spinner /></>
+  const s = state.data
+  const b = s.pembayaran
+
+  function wa() {
+    const text = `*${s.organisasi?.nama}*\nBukti pembayaran air\nNo: ${b.no_struk}\nTanggal: ${tanggalJam(b.dibayar_at)}\n` +
+      `Pelanggan: ${s.pelanggan.nama} (${s.pelanggan.no_pelanggan})\n` +
+      s.detail.map((d: any) => `- ${periodeLabel(d.tahun, d.bulan)}: ${angka(d.pemakaian)} m³ ${rupiah(d.total)}${Number(d.denda) ? ` + denda ${rupiah(d.denda)}` : ''}`).join('\n') +
+      `\n${Number(b.fee_loket) ? `Fee loket: ${rupiah(b.fee_loket)}\n` : ''}*Total: ${rupiah(b.total_bayar)}* — LUNAS\nTerima kasih.`
+    window.open(waLink(s.pelanggan.no_hp, text), '_blank')
+  }
+
+  async function batal() {
+    const alasan = prompt('Alasan membatalkan pembayaran ini:')
+    if (!alasan) return
+    try { await rpc('batal_pembayaran', { p_pembayaran: b.id, p_alasan: alasan }); toast('Pembayaran dibatalkan, tagihan kembali belum lunas'); state.reload() } catch (e) { toastErr(e) }
+  }
+
+  return (
+    <>
+      <PageBar title="Struk Pembayaran" subtitle={b.no_struk} />
+      <div className="content">
+        <div className="receipt-area">
+          <div className="receipt">
+            <Kop org={s.organisasi} />
+            <div className="c b">BUKTI PEMBAYARAN AIR</div>
+            <LR l="No" r={b.no_struk} />
+            <LR l="Tgl" r={tanggalJam(b.dibayar_at)} />
+            <LR l="Petugas" r={s.petugas ?? '-'} />
+            <div className="hr" />
+            <LR l="ID" r={s.pelanggan.no_pelanggan} />
+            <div className="b">{s.pelanggan.nama}</div>
+            {s.pelanggan.alamat && <div>{s.pelanggan.alamat}</div>}
+            <div>{s.pelanggan.golongan} · {s.pelanggan.area}</div>
+            <div className="hr" />
+            {s.detail.map((d: any, i: number) => (
+              <div key={i} style={{ marginBottom: 3 }}>
+                <div className="b">{periodeLabel(d.tahun, d.bulan)}</div>
+                <LR l="Meter" r={`${angka(d.meter_awal)} - ${angka(d.meter_akhir)}`} />
+                <LR l="Pakai" r={`${angka(d.pemakaian)} m3`} />
+                <LR l="Biaya air" r={rupiah(d.biaya_air)} />
+                <LR l="Non air" r={rupiah(d.biaya_non_air)} />
+                {Number(d.biaya_lain) > 0 && <LR l="Biaya lain" r={rupiah(d.biaya_lain)} />}
+                {Number(d.ppn) > 0 && <LR l="PPN" r={rupiah(d.ppn)} />}
+                {Number(d.denda) > 0 && <LR l="Denda" r={rupiah(d.denda)} />}
+              </div>
+            ))}
+            <div className="hr" />
+            <LR l="Tagihan" r={rupiah(b.total_tagihan)} />
+            {Number(b.denda) > 0 && <LR l="Denda" r={rupiah(b.denda)} />}
+            {Number(b.fee_loket) > 0 && <LR l="Fee loket" r={rupiah(b.fee_loket)} />}
+            <LR l="TOTAL" r={rupiah(b.total_bayar)} b />
+            <LR l="Metode" r={b.metode === 'tunai' ? 'Tunai' : 'Transfer'} />
+            <div className="c"><span className="stamp">{b.batal ? 'BATAL' : 'LUNAS'}</span></div>
+            {b.batal && <div className="c">Dibatalkan: {b.alasan_batal}</div>}
+            <div className="hr" />
+            <div className="c">Terima kasih</div>
+            {s.no_aduan && <div className="c">Aduan WA: {s.no_aduan}</div>}
+          </div>
+        </div>
+        <div className="btn-row no-print" style={{ justifyContent: 'center', marginTop: 16 }}>
+          <button className="btn primary lg" onClick={() => window.print()}><Icon name="printer" /> Cetak</button>
+          {s.pelanggan.no_hp && <button className="btn green lg" onClick={wa}><Icon name="wa" /> Kirim WA</button>}
+          <button className="btn lg" onClick={() => navigate('/loket')}><Icon name="store" /> Loket</button>
+        </div>
+        {hasRole('administrator') && !b.batal && (
+          <div className="no-print" style={{ textAlign: 'center', marginTop: 20 }}><button className="btn ghost red" style={{ color: 'var(--red)' }} onClick={batal}>Batalkan pembayaran</button></div>
+        )}
+        <p className="small muted no-print" style={{ textAlign: 'center' }}>
+          Untuk printer thermal Bluetooth 58mm di Android: pasangkan printer, gunakan aplikasi layanan cetak (mis. RawBT / "Print Service"), lalu pilih printer tersebut di dialog Cetak.
+        </p>
+      </div>
+    </>
+  )
+}
+
+export function TesCetak() {
+  usePrintReceipt()
+  const { org, profile } = useAuth()
+  return (
+    <>
+      <PageBar title="Tes Cetak" />
+      <div className="content">
+        <div className="receipt-area">
+          <div className="receipt">
+            <Kop org={org} />
+            <div className="c b">TES PRINTER</div>
+            <LR l="Tanggal" r={tanggalJam(new Date())} />
+            <LR l="Petugas" r={profile?.nama} />
+            <div className="hr" />
+            <LR l="Kiri" r="Kanan" />
+            <LR l="Rp 1.234.567" r="12,345 m3" b />
+            <div className="c">0123456789 ABCDEFGHIJ</div>
+            <div className="c"><span className="stamp">OK</span></div>
+            <div className="hr" />
+            <div className="c">Lebar kertas 58mm</div>
+          </div>
+        </div>
+        <div className="btn-row no-print" style={{ justifyContent: 'center', marginTop: 16 }}>
+          <button className="btn primary lg" onClick={() => window.print()}><Icon name="printer" /> Cetak tes</button>
+        </div>
+      </div>
+    </>
+  )
+}
+
+export function CetakTagihan({ params }: { params: Record<string, string> }) {
+  usePrintReceipt()
+  const { org, settings } = useAuth()
+  const state = useAsync(async () => ({
+    p: await q<any>(supabase.from('v_pelanggan').select('*').eq('id', params.id).single()),
+    t: await rpc<any[]>('tagihan_terbuka', { p_pelanggan: params.id }),
+  }), [params.id])
+  if (!settings?.cetak_belum_lunas) return <><PageBar title="Cetak tagihan" /><div className="content"><ErrorBox error="Cetak tagihan belum lunas dinonaktifkan di Setting" /></div></>
+  if (!state.data) return <><PageBar title="Cetak tagihan" />{state.error ? <ErrorBox error={state.error} /> : <Spinner />}</>
+  const { p, t } = state.data
+  const total = t.reduce((s, x) => s + Number(x.total) + Number(x.denda), 0)
+  return (
+    <>
+      <PageBar title="Lembar Tagihan" subtitle={p.nama} />
+      <div className="content">
+        <div className="receipt-area">
+          <div className="receipt">
+            <Kop org={org} />
+            <div className="c b">LEMBAR TAGIHAN AIR</div>
+            <div className="c">(bukan bukti pembayaran)</div>
+            <div className="hr" />
+            <LR l="ID" r={p.no_pelanggan} />
+            <div className="b">{p.nama}</div>
+            {p.alamat && <div>{p.alamat}</div>}
+            <div className="hr" />
+            {t.map((x) => (
+              <div key={x.id} style={{ marginBottom: 3 }}>
+                <div className="b">{periodeLabel(x.tahun, x.bulan)}</div>
+                <LR l="Meter" r={`${angka(x.meter_awal)} - ${angka(x.meter_akhir)}`} />
+                <LR l="Pakai" r={`${angka(x.pemakaian)} m3`} />
+                <LR l="Tagihan" r={rupiah(x.total)} />
+                {Number(x.denda) > 0 && <LR l="Denda" r={rupiah(x.denda)} />}
+                <LR l="Jatuh tempo" r={tanggal(x.jatuh_tempo)} />
+              </div>
+            ))}
+            <div className="hr" />
+            <LR l="TOTAL" r={rupiah(total)} b />
+            {Number(settings?.fee_loket) > 0 && <div>+ fee loket {rupiah(settings!.fee_loket)}</div>}
+            <div className="hr" />
+            <div className="c">Dicetak {tanggalJam(new Date())}</div>
+            {settings?.no_aduan && <div className="c">Aduan WA: {settings.no_aduan}</div>}
+          </div>
+        </div>
+        <div className="btn-row no-print" style={{ justifyContent: 'center', marginTop: 16 }}>
+          <button className="btn primary lg" onClick={() => window.print()}><Icon name="printer" /> Cetak</button>
+        </div>
+      </div>
+    </>
+  )
+}
