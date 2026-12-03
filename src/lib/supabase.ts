@@ -18,6 +18,20 @@ export async function q<T = any>(p: PromiseLike<Res>): Promise<T> {
   return data as T
 }
 
+/**
+ * ambil SEMUA baris (Supabase membatasi 1.000 baris per permintaan).
+ * `make` harus membuat query baru setiap kali dipanggil dan sudah diurutkan.
+ */
+export async function qAll<T = any>(make: () => any, pageSize = 1000): Promise<T[]> {
+  const out: T[] = []
+  for (let from = 0; ; from += pageSize) {
+    const { data, error } = await make().range(from, from + pageSize - 1)
+    if (error) throw error
+    out.push(...(data as T[]))
+    if (!data || data.length < pageSize) return out
+  }
+}
+
 export async function rpc<T = any>(fn: string, args?: Record<string, unknown>): Promise<T> {
   const { data, error } = await supabase.rpc(fn, args)
   if (error) throw error

@@ -2,6 +2,7 @@ import { AppHeader, MenuGrid } from '../components/ui'
 import { useAuth } from '../lib/auth'
 import { useAsync } from '../lib/hooks'
 import { supabase } from '../lib/supabase'
+import { perluBackup } from './Backup'
 
 export function AdminMenu() {
   const { org } = useAuth()
@@ -24,6 +25,7 @@ export function AdminMenu() {
           { label: 'Data Meter', icon: 'gauge', color: '#00bcd4', to: '/admin/data-meter' },
           { label: 'Setting', icon: 'settings', color: '#9c27b0', to: '/admin/setting' },
           { label: 'Import Data', icon: 'upload', color: '#795548', to: '/pelanggan/import' },
+          { label: 'Backup Data', icon: 'download', color: '#00897b', to: '/admin/backup', badge: perluBackup() ? '!' : undefined },
           { label: 'Tentang Aplikasi', icon: 'info', color: '#ff9800', to: '/tentang' },
         ]} />
       </div>

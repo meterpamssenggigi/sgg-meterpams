@@ -28,6 +28,9 @@ import { Golongan } from './pages/Golongan'
 import { Setting } from './pages/Setting'
 import { Tentang } from './pages/Tentang'
 import { CekTagihan } from './pages/CekTagihan'
+import { Backup } from './pages/Backup'
+import { Rute } from './pages/Rute'
+import { Kartu } from './pages/Kartu'
 
 type R = { path: string; el: ComponentType<{ params: Record<string, string> }>; roles?: Role[]; nav?: string; wide?: boolean }
 
@@ -42,6 +45,7 @@ const routes: R[] = [
   { path: '/catat', el: CatatPeriode, roles: ['administrator', 'catat_meter'], nav: 'catat' },
   { path: '/catat/:id', el: CatatList, roles: ['administrator', 'catat_meter'] },
   { path: '/pelanggan', el: PelangganList },
+  { path: '/pelanggan/kartu', el: Kartu, wide: true },
   { path: '/pelanggan/import', el: ImportData, roles: ['administrator', 'kelola_pelanggan'], wide: true },
   { path: '/pelanggan/:id', el: PelangganDetail },
   { path: '/loket', el: Loket, roles: LOKET },
@@ -64,6 +68,8 @@ const routes: R[] = [
   { path: '/admin/data-meter/:id', el: DataMeterDetail, roles: ADMIN, wide: true },
   { path: '/admin/setting', el: Setting, roles: ADMIN },
   { path: '/admin/konfirmasi', el: Konfirmasi, roles: ADMIN },
+  { path: '/admin/backup', el: Backup, roles: ADMIN },
+  { path: '/admin/rute/:area', el: Rute, roles: ['administrator', 'kelola_pelanggan'] },
   { path: '/tentang', el: Tentang },
 ]
 

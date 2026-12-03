@@ -3,7 +3,7 @@ import { PageBar, Spinner, ErrorBox, toast, toastErr } from '../components/ui'
 import { Icon } from '../components/Icon'
 import { useAsync } from '../lib/hooks'
 import { rpc, supabase, q } from '../lib/supabase'
-import { angka, periodeLabel, rupiah, tanggal, tanggalJam } from '../lib/format'
+import { angka, labelTagihan, rupiah, tanggal, tanggalJam } from '../lib/format'
 import { useQueryParams, navigate } from '../lib/router'
 import { useAuth } from '../lib/auth'
 import { waLink } from '../lib/wa'
@@ -49,8 +49,8 @@ export function Struk({ params }: { params: Record<string, string> }) {
   function wa() {
     const text = `*${s.organisasi?.nama}*\nBukti pembayaran air\nNo: ${b.no_struk}\nTanggal: ${tanggalJam(b.dibayar_at)}\n` +
       `Pelanggan: ${s.pelanggan.nama} (${s.pelanggan.no_pelanggan})\n` +
-      s.detail.map((d: any) => `- ${periodeLabel(d.tahun, d.bulan)}: ${angka(d.pemakaian)} m³ ${rupiah(d.total)}${Number(d.denda) ? ` + denda ${rupiah(d.denda)}` : ''}`).join('\n') +
-      `\n${Number(b.fee_loket) ? `Fee loket: ${rupiah(b.fee_loket)}\n` : ''}*Total: ${rupiah(b.total_bayar)}* — LUNAS\nTerima kasih.`
+      s.detail.map((d: any) => `- ${labelTagihan(d)}: ${d.jenis === 'saldo_awal' ? '' : angka(d.pemakaian) + ' m³ '}${rupiah(d.total)}${Number(d.denda) ? ` + denda ${rupiah(d.denda)}` : ''}${Number(d.sisa) > 0 ? ` (sisa ${rupiah(d.sisa)})` : ''}`).join('\n') +
+      `\n${Number(b.fee_loket) ? `Fee loket: ${rupiah(b.fee_loket)}\n` : ''}*Total: ${rupiah(b.total_bayar)}* — ${s.detail.some((d: any) => Number(d.sisa) > 0) ? 'CICILAN' : 'LUNAS'}\nTerima kasih.`
     window.open(waLink(s.pelanggan.no_hp, text), '_blank')
   }
 
@@ -79,14 +79,19 @@ export function Struk({ params }: { params: Record<string, string> }) {
             <div className="hr" />
             {s.detail.map((d: any, i: number) => (
               <div key={i} style={{ marginBottom: 3 }}>
-                <div className="b">{periodeLabel(d.tahun, d.bulan)}</div>
-                <LR l="Meter" r={`${angka(d.meter_awal)} - ${angka(d.meter_akhir)}`} />
-                <LR l="Pakai" r={`${angka(d.pemakaian)} m3`} />
-                <LR l="Biaya air" r={rupiah(d.biaya_air)} />
-                <LR l="Non air" r={rupiah(d.biaya_non_air)} />
-                {Number(d.biaya_lain) > 0 && <LR l="Biaya lain" r={rupiah(d.biaya_lain)} />}
-                {Number(d.ppn) > 0 && <LR l="PPN" r={rupiah(d.ppn)} />}
+                <div className="b">{labelTagihan(d)}</div>
+                {d.jenis !== 'saldo_awal' && <>
+                  <LR l="Meter" r={`${angka(d.meter_awal)} - ${angka(d.meter_akhir)}`} />
+                  <LR l="Pakai" r={`${angka(d.pemakaian)} m3`} />
+                  <LR l="Biaya air" r={rupiah(d.biaya_air)} />
+                  <LR l="Non air" r={rupiah(d.biaya_non_air)} />
+                  {Number(d.biaya_lain) > 0 && <LR l="Biaya lain" r={rupiah(d.biaya_lain)} />}
+                  {Number(d.ppn) > 0 && <LR l="PPN" r={rupiah(d.ppn)} />}
+                </>}
+                {Number(d.total) !== Number(d.total_tagihan) && <LR l="Tagihan" r={rupiah(d.total_tagihan)} />}
+                <LR l="Dibayar" r={rupiah(d.total)} />
                 {Number(d.denda) > 0 && <LR l="Denda" r={rupiah(d.denda)} />}
+                {Number(d.sisa) > 0 && <LR l="Sisa" r={rupiah(d.sisa)} b />}
               </div>
             ))}
             <div className="hr" />
@@ -95,7 +100,7 @@ export function Struk({ params }: { params: Record<string, string> }) {
             {Number(b.fee_loket) > 0 && <LR l="Fee loket" r={rupiah(b.fee_loket)} />}
             <LR l="TOTAL" r={rupiah(b.total_bayar)} b />
             <LR l="Metode" r={b.metode === 'tunai' ? 'Tunai' : 'Transfer'} />
-            <div className="c"><span className="stamp">{b.batal ? 'BATAL' : 'LUNAS'}</span></div>
+            <div className="c"><span className="stamp">{b.batal ? 'BATAL' : s.detail.some((d: any) => Number(d.sisa) > 0) ? 'CICILAN' : 'LUNAS'}</span></div>
             {b.batal && <div className="c">Dibatalkan: {b.alasan_batal}</div>}
             <div className="hr" />
             <div className="c">Terima kasih</div>
@@ -158,7 +163,7 @@ export function CetakTagihan({ params }: { params: Record<string, string> }) {
   if (!settings?.cetak_belum_lunas) return <><PageBar title="Cetak tagihan" /><div className="content"><ErrorBox error="Cetak tagihan belum lunas dinonaktifkan di Setting" /></div></>
   if (!state.data) return <><PageBar title="Cetak tagihan" />{state.error ? <ErrorBox error={state.error} /> : <Spinner />}</>
   const { p, t } = state.data
-  const total = t.reduce((s, x) => s + Number(x.total) + Number(x.denda), 0)
+  const total = t.reduce((s, x) => s + Number(x.sisa) + Number(x.denda), 0)
   return (
     <>
       <PageBar title="Lembar Tagihan" subtitle={p.nama} />
@@ -175,10 +180,13 @@ export function CetakTagihan({ params }: { params: Record<string, string> }) {
             <div className="hr" />
             {t.map((x) => (
               <div key={x.id} style={{ marginBottom: 3 }}>
-                <div className="b">{periodeLabel(x.tahun, x.bulan)}</div>
-                <LR l="Meter" r={`${angka(x.meter_awal)} - ${angka(x.meter_akhir)}`} />
-                <LR l="Pakai" r={`${angka(x.pemakaian)} m3`} />
+                <div className="b">{labelTagihan(x)}</div>
+                {x.jenis !== 'saldo_awal' && <>
+                  <LR l="Meter" r={`${angka(x.meter_awal)} - ${angka(x.meter_akhir)}`} />
+                  <LR l="Pakai" r={`${angka(x.pemakaian)} m3`} />
+                </>}
                 <LR l="Tagihan" r={rupiah(x.total)} />
+                {Number(x.terbayar) > 0 && <LR l="Sudah dibayar" r={rupiah(x.terbayar)} />}
                 {Number(x.denda) > 0 && <LR l="Denda" r={rupiah(x.denda)} />}
                 <LR l="Jatuh tempo" r={tanggal(x.jatuh_tempo)} />
               </div>

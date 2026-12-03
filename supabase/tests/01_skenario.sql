@@ -125,6 +125,49 @@ select public.tutup_periode(:'p_sep');
 select pg_temp.sebagai(:'petugas_id');
 select pg_temp.harus_gagal(format($$insert into catat_meter (periode_id, pelanggan_id, meter_awal, meter_akhir) values (%L, %L, 0, 70)$$, :'p_sep', :'pb'), 'mencatat di periode yang ditutup');
 
+-- ========== FITUR v1.1 ==========
+select pg_temp.sebagai(:'admin_id');
+-- tunggakan awal
+select public.import_tunggakan_awal(:'p_okt', '2026-11-30', true, '[{"no_pelanggan":"sgg-0002","nominal":45000,"keterangan":"Tunggakan Jul-Agu"}]'::jsonb) as n_ta \gset
+select pg_temp.cek(:n_ta = 1, 'import tunggakan awal');
+select pg_temp.harus_gagal($$select public.import_tunggakan_awal((select id from periode limit 1), '2026-11-30', true, '[{"no_pelanggan":"XXX-9","nominal":1}]')$$, 'tunggakan awal no. pelanggan tak dikenal');
+select pg_temp.cek((select denda from public.tagihan_terbuka(:'pb') where jenis = 'saldo_awal') = 0, 'tunggakan awal tanpa denda');
+select pg_temp.cek((select total_tagihan from v_rekap_periode where id = :'p_okt') = 295000, 'tunggakan awal tidak ikut total tagihan periode');
+select pg_temp.harus_gagal(format($$select public.hapus_periode(%L)$$, :'p_okt'), 'hapus periode yang berisi tunggakan awal');
+-- cicilan
+select pg_temp.sebagai(:'loket_id');
+select pg_temp.harus_gagal(format($$select public.bayar_tagihan(array(select id from tagihan where pelanggan_id = %L and status = 'belum_lunas'), 'tunai', null, 10000)$$, :'pa'), 'bayar sebagian saat belum diizinkan');
+reset role; update settings set izinkan_cicilan = true; set role authenticated;
+select pg_temp.sebagai(:'loket_id');
+select sum(sisa + denda) as due_a from public.tagihan_terbuka(:'pa') \gset
+select public.bayar_tagihan(array(select id from tagihan where pelanggan_id = :'pa' and status = 'belum_lunas'), 'tunai', null, 75000) as cicil \gset
+select (:'cicil')::json -> 'pembayaran' ->> 'id' as cicil_id \gset
+select pg_temp.cek((select total_tagihan + denda from pembayaran where id = :'cicil_id') = 75000, 'cicilan: 75.000 dialokasikan (denda dulu, lalu pokok)');
+select pg_temp.cek((select status from tagihan where pelanggan_id = :'pa' and periode_id = :'p_agu') = 'lunas', 'cicilan melunasi tagihan terlama dulu');
+select pg_temp.cek((select terbayar > 0 and status = 'belum_lunas' from tagihan where pelanggan_id = :'pa' and periode_id = :'p_sep'), 'tagihan berikutnya terbayar sebagian');
+select pg_temp.cek(abs((select sum(sisa + denda) from public.tagihan_terbuka(:'pa')) - (:due_a - 75000)) < 0.01, 'sisa tagihan berkurang 75.000');
+select pg_temp.harus_gagal(format($$select public.bayar_tagihan(array(select id from tagihan where pelanggan_id = %L and status = 'belum_lunas'), 'tunai', null, 99999999)$$, :'pa'), 'bayar melebihi tagihan');
+select pg_temp.sebagai(:'admin_id');
+select public.tutup_periode(:'p_sep', false);
+select pg_temp.harus_gagal(format($$update catat_meter set meter_akhir = 199 where pelanggan_id = %L and periode_id = %L$$, :'pa', :'p_sep'), 'ubah catatan yang tagihannya sudah dibayar sebagian');
+select public.batal_pembayaran(:'cicil_id', 'uji cicilan');
+select pg_temp.cek((select coalesce(sum(terbayar),0) from tagihan where pelanggan_id = :'pa') = 0, 'batal cicilan mengembalikan sisa tagihan');
+select pg_temp.cek((select count(*) from tagihan where pelanggan_id = :'pa' and status = 'belum_lunas') = 3, 'batal cicilan → 3 tagihan belum lunas lagi');
+select public.bayar_tagihan(array(select id from tagihan where pelanggan_id = :'pa' and status = 'belum_lunas')) as full \gset
+select pg_temp.cek((select count(*) from tagihan where pelanggan_id = :'pa' and status = 'belum_lunas') = 0, 'bayar penuh tetap berjalan');
+-- urutan rute
+select public.simpan_urutan(array[:'pb', :'pa']::uuid[]);
+select pg_temp.cek((select string_agg(no_pelanggan, ',') from (select no_pelanggan from public.daftar_catat(:'p_okt') where area_id = :'area_id') x) = 'SGG-0002,SGG-0001', 'daftar catat mengikuti urutan rute');
+-- meter induk & kehilangan air
+insert into meter_induk (periode_id, angka_awal, angka_akhir) values (:'p_okt', 1000, 1100);
+select pg_temp.cek((select produksi - terjual from v_kehilangan_air where periode_id = :'p_okt') = 25, 'kehilangan air = produksi - terjual');
+insert into rekap_historis (tahun, bulan, transaksi, total_bayar) values (2025, 1, 70, 2500000);
+select pg_temp.sebagai(:'petugas_id');
+insert into rekap_historis (tahun, bulan, transaksi, total_bayar) select 2025, 2, 1, 1 where false;
+select pg_temp.harus_gagal($$insert into rekap_historis (tahun, bulan) values (2025, 3)$$, 'petugas menulis rekap lama');
+select pg_temp.harus_gagal($$select public.simpan_urutan('{}')$$, 'petugas mengubah urutan rute');
+select pg_temp.sebagai(:'admin_id');
+
 -- ========== ANON (publik) ==========
 reset role; set role anon;
 select pg_temp.harus_gagal($$select * from pelanggan$$, 'anon membaca tabel pelanggan');

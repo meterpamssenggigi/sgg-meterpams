@@ -18,6 +18,7 @@ export function DataMeter() {
   const th = tahun ?? tahunList[0]?.tahun
   const [baru, setBaru] = useState(false)
   const [tempo, setTempo] = useState<any>(null)
+  const [induk, setInduk] = useState<any>(null)
 
   const list = (state.data ?? []).filter((p) => p.tahun === th)
   const bars = Array.from({ length: 12 }, (_, i) => {
@@ -73,6 +74,7 @@ export function DataMeter() {
               <div className="right"><div className="small muted">Tagihan</div><b className="blue" style={{ fontSize: 18 }}>{rupiah(p.total_tagihan)}</b></div>
             </div>
             {Number(p.total_tagihan) > 0 && <div className="tiny red">Belum termasuk denda dan fee loket</div>}
+            {p.jumlah_saldo_awal > 0 && <div className="tiny muted">+ {p.jumlah_saldo_awal} tunggakan lama dari aplikasi sebelumnya (tidak termasuk total di atas)</div>}
             {p.perlu_konfirmasi > 0 && <button className="btn ghost sm" style={{ padding: 0, color: '#b86a00' }} onClick={() => navigate('/admin/konfirmasi')}><Icon name="alert" size={14} /> {p.perlu_konfirmasi} perlu konfirmasi</button>}
             <div className="row between mt">
               <div><div className="small muted">Status Tagihan</div><StatusPill status={p.status} /></div>
@@ -85,6 +87,7 @@ export function DataMeter() {
             <div className="btn-row mt">
               <button className="btn sm" onClick={() => navigate('/admin/data-meter/' + p.id)}><Icon name="list" size={16} /> Detail & Grafik</button>
               <button className="btn sm" onClick={() => navigate('/catat/' + p.id)}><Icon name="gauge" size={16} /> Catat</button>
+              <button className="btn sm" onClick={() => setInduk(p)}><Icon name="gauge" size={16} /> Meter induk</button>
               {p.status === 'publish' && <button className="btn sm" onClick={() => aksi(p, 'batal')}>Batalkan terbit</button>}
               {p.jumlah_lunas === 0 && <button className="icon-btn" style={{ color: 'var(--red)' }} onClick={() => aksi(p, 'hapus')} aria-label="Hapus"><Icon name="trash" /></button>}
             </div>
@@ -93,6 +96,7 @@ export function DataMeter() {
       </div>
       <Fab onClick={() => setBaru(true)} />
       {baru && <BuatPeriode ada={state.data ?? []} onClose={() => setBaru(false)} onSaved={() => { setBaru(false); state.reload() }} />}
+      {induk && <MeterInduk p={induk} semua={state.data ?? []} onClose={() => setInduk(null)} />}
       {tempo && <UbahTempo p={tempo} onClose={() => setTempo(null)} onSaved={() => { setTempo(null); state.reload() }} />}
     </>
   )
@@ -123,6 +127,55 @@ function BuatPeriode({ ada, onClose, onSaved }: { ada: any[]; onClose: () => voi
   )
 }
 
+function MeterInduk({ p, semua, onClose }: { p: any; semua: any[]; onClose: () => void }) {
+  const [awal, setAwal] = useState('')
+  const [akhir, setAkhir] = useState('')
+  const [catatan, setCatatan] = useState('')
+  const st = useAsync(async () => {
+    const ada = await q<any>(supabase.from('meter_induk').select('*').eq('periode_id', p.id).maybeSingle())
+    if (ada) { setAwal(String(Number(ada.angka_awal))); setAkhir(String(Number(ada.angka_akhir))); setCatatan(ada.catatan ?? '') }
+    else {
+      // angka awal = angka akhir meter induk periode sebelumnya
+      const sebelum = semua.filter((x) => x.tahun * 12 + x.bulan < p.tahun * 12 + p.bulan).map((x) => x.id)
+      if (sebelum.length) {
+        const prev = await q<any[]>(supabase.from('meter_induk').select('periode_id,angka_akhir').in('periode_id', sebelum))
+        const urut = semua.filter((x) => prev.some((m) => m.periode_id === x.id))
+        const terakhir = urut[0] && prev.find((m) => m.periode_id === urut[0].id)
+        if (terakhir) setAwal(String(Number(terakhir.angka_akhir)))
+      }
+    }
+    return ada
+  }, [p.id])
+  const vol = Number(akhir || 0) - Number(awal || 0)
+  async function save() {
+    if (awal === '' || akhir === '' || vol < 0) return toast('Isi angka awal & akhir (akhir ≥ awal)', 'err')
+    try {
+      await q(supabase.from('meter_induk').upsert({ periode_id: p.id, angka_awal: Number(awal), angka_akhir: Number(akhir), catatan: catatan || null, updated_at: new Date().toISOString() }, { onConflict: 'periode_id' }))
+      toast('Meter induk disimpan'); onClose()
+    } catch (e) { toastErr(e) }
+  }
+  return (
+    <Modal open title={`Meter induk ${periodeLabel(p.tahun, p.bulan)}`} onClose={onClose}
+      footer={<><button className="btn" onClick={onClose}>Batal</button><button className="btn primary" onClick={save}>Simpan</button></>}>
+      {st.loading ? <Spinner /> : (
+        <>
+          <p className="small muted">Angka meter di sumber/reservoir (air yang keluar ke jaringan). Dipakai untuk laporan kehilangan air (bocor, sambungan liar, meter rusak).</p>
+          <div className="grid2">
+            <Field label="Angka awal"><input inputMode="decimal" value={awal} onChange={(e) => setAwal(e.target.value.replace(',', '.'))} /></Field>
+            <Field label="Angka akhir"><input inputMode="decimal" value={akhir} onChange={(e) => setAkhir(e.target.value.replace(',', '.'))} /></Field>
+          </div>
+          <div className="card" style={{ background: '#f2f8fd' }}>
+            <div className="row between"><span>Air keluar (produksi)</span><b>{angka(vol)} m³</b></div>
+            <div className="row between small"><span className="muted">Terjual (tercatat {p.tercatat} pelanggan)</span><span>{angka(p.total_m3)} m³</span></div>
+            {vol > 0 && <div className="row between small"><span className="muted">Kehilangan</span><b className={vol - Number(p.total_m3) > vol * 0.2 ? 'red' : ''}>{angka(vol - Number(p.total_m3))} m³ ({angka(((vol - Number(p.total_m3)) / vol) * 100, 1)}%)</b></div>}
+          </div>
+          <Field label="Catatan"><input value={catatan} onChange={(e) => setCatatan(e.target.value)} /></Field>
+        </>
+      )}
+    </Modal>
+  )
+}
+
 function UbahTempo({ p, onClose, onSaved }: { p: any; onClose: () => void; onSaved: () => void }) {
   const [tgl, setTgl] = useState(p.jatuh_tempo)
   async function save() {
@@ -141,7 +194,7 @@ export function DataMeterDetail({ params }: { params: Record<string, string> }) 
     const [p, catat, tagihan] = await Promise.all([
       q<any>(supabase.from('v_rekap_periode').select('*').eq('id', params.id).single()),
       q<any[]>(supabase.from('v_catat_meter').select('*').eq('periode_id', params.id).order('no_pelanggan')),
-      q<any[]>(supabase.from('tagihan').select('pelanggan_id,total,status').eq('periode_id', params.id)),
+      q<any[]>(supabase.from('tagihan').select('pelanggan_id,total,status,terbayar').eq('periode_id', params.id).eq('jenis', 'air')),
     ])
     return { p, catat, tagihan: new Map(tagihan.map((t) => [t.pelanggan_id, t])) }
   }, [params.id])
@@ -193,7 +246,7 @@ export function DataMeterDetail({ params }: { params: Record<string, string> }) 
                     <td>{c.no_pelanggan}</td><td>{c.pelanggan_nama}</td>
                     <td className="num">{angka(c.meter_awal)}</td><td className="num">{angka(c.meter_akhir)}</td><td className="num">{angka(c.pemakaian)}</td>
                     <td><StatusPill status={c.status} /></td>
-                    <td className="num">{t ? rupiah(t.total) : '-'}</td><td>{t ? <StatusPill status={t.status} /> : '-'}</td>
+                    <td className="num">{t ? rupiah(t.total) : '-'}</td><td>{t ? <StatusPill status={t.status === 'belum_lunas' && Number(t.terbayar) > 0 ? 'sebagian' : t.status} /> : '-'}</td>
                     <td className="small">{c.petugas_nama}</td>
                   </tr>
                 )

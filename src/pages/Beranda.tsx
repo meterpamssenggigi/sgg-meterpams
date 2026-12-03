@@ -6,6 +6,7 @@ import { useAsync } from '../lib/hooks'
 import { rpc } from '../lib/supabase'
 import { angka, periodeLabel, rupiah } from '../lib/format'
 import { navigate } from '../lib/router'
+import { perluBackup } from './Backup'
 
 export function Beranda() {
   const { hasAny, hasRole } = useAuth()
@@ -26,6 +27,11 @@ export function Beranda() {
         {d?.perlu_konfirmasi > 0 && hasRole('administrator') && (
           <button className="banner" style={{ width: '100%', border: 'none', textAlign: 'left' }} onClick={() => navigate('/admin/konfirmasi')}>
             <Icon name="alert" className="ico" /> <span className="grow">{d.perlu_konfirmasi} catatan meter perlu dikonfirmasi</span><Icon name="chevron" />
+          </button>
+        )}
+        {hasRole('administrator') && perluBackup() && (
+          <button className="banner blue" style={{ width: '100%', border: 'none', textAlign: 'left' }} onClick={() => navigate('/admin/backup')}>
+            <Icon name="download" className="ico" /> <span className="grow">Sudah lebih dari 30 hari belum backup data. Unduh backup sekarang.</span><Icon name="chevron" />
           </button>
         )}
         {d && (

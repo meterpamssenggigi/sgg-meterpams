@@ -17,7 +17,7 @@ export interface Settings {
   jatuh_tempo_tgl: number; jatuh_tempo_bulan: 'bulan_ini' | 'bulan_depan'; satuan: string
   publik_cek_tagihan: boolean; wajib_foto: boolean; cetak_belum_lunas: boolean
   ppn_persen: number; fee_loket: number; no_aduan: string | null; anomali_faktor: number
-  prefix_pelanggan: string; template_wa: string
+  prefix_pelanggan: string; template_wa: string; izinkan_cicilan: boolean
 }
 
 interface AuthCtx {
