@@ -53,14 +53,15 @@ function AksiCetak({ target, nama, children }: { target: RefObject<HTMLDivElemen
             <b>Mencetak dari iPhone</b>
             <p className="muted" style={{ margin: '4px 0 0' }}>
               iPhone hanya bisa mencetak lewat dialog Cetak ke printer <b>AirPrint</b>, jadi printer thermal Bluetooth tidak akan muncul di sana.
-              Tekan <b>Gambar struk</b> lalu pilih <b>aplikasi bawaan printer Anda</b> di menu Bagikan (lihat buku panduan/QR di dus printer),
-              atau gunakan HP Android untuk loket agar bisa langsung <b>Cetak Bluetooth</b>.
+              Pasang aplikasi gratis <b>Express Thermal Print</b> dari App Store dan sambungkan printer di sana sekali.
+              Setelah itu tekan <b>Gambar struk</b> → pilih <b>Express Thermal Print</b> di menu Bagikan.
+              Atau gunakan HP Android untuk loket agar bisa langsung <b>Cetak Bluetooth</b>.
             </p>
           </>
         ) : bluetoothTersedia() ? (
           <>
             <b>Printer thermal Bluetooth</b>
-            <p className="muted" style={{ margin: '4px 0 0' }}>Nyalakan printer & Bluetooth HP, tekan <b>Cetak Bluetooth</b>, lalu pilih nama printer (sekali saja per sesi). Bila printer tidak muncul, pakai <b>Gambar struk</b> dan buka di aplikasi printer.</p>
+            <p className="muted" style={{ margin: '4px 0 0' }}>Nyalakan printer & Bluetooth HP (izinkan akses <i>Perangkat sekitar</i>/Lokasi untuk Chrome), tekan <b>Cetak Bluetooth</b>, lalu pilih nama printer (sekali saja per sesi). Tutup aplikasi printer lain yang sedang tersambung. Bila printer tidak muncul, pakai <b>Gambar struk</b> dan buka di aplikasi printer.</p>
           </>
         ) : (
           <p className="muted" style={{ margin: 0 }}>Browser ini tidak mendukung Bluetooth. Pakai <b>Gambar struk</b> lalu buka di aplikasi printer, atau buka aplikasi ini di <b>Chrome Android</b>.</p>
