@@ -1,4 +1,4 @@
-import { useEffect, type ReactNode } from 'react'
+import { useEffect, useRef, useState, type ReactNode, type RefObject } from 'react'
 import { PageBar, Spinner, ErrorBox, toast, toastErr } from '../components/ui'
 import { Icon } from '../components/Icon'
 import { useAsync } from '../lib/hooks'
@@ -7,6 +7,7 @@ import { angka, labelTagihan, rupiah, tanggal, tanggalJam } from '../lib/format'
 import { useQueryParams, navigate } from '../lib/router'
 import { useAuth } from '../lib/auth'
 import { waLink } from '../lib/wa'
+import { bagikanGambar, barisDariDom, bluetoothTersedia, cetakBluetooth, strukKeGambar } from '../lib/receipt'
 
 /** aktifkan mode cetak struk 58mm selama halaman terbuka */
 function usePrintReceipt() {
@@ -17,6 +18,56 @@ function usePrintReceipt() {
     document.body.classList.add('print-receipt')
     return () => { style.remove(); document.body.classList.remove('print-receipt') }
   }, [])
+}
+
+const isIos = typeof navigator !== 'undefined' && /iPhone|iPad|iPod/.test(navigator.userAgent)
+
+/** tombol cetak: dialog cetak browser, printer Bluetooth langsung (Android), atau gambar struk untuk aplikasi printer */
+function AksiCetak({ target, nama, children }: { target: RefObject<HTMLDivElement>; nama: string; children?: ReactNode }) {
+  const [busy, setBusy] = useState('')
+  async function bt() {
+    if (!target.current) return
+    setBusy('bt')
+    try { const n = await cetakBluetooth(barisDariDom(target.current)); toast(`Terkirim ke ${n}`) }
+    catch (e: any) { if (e?.name !== 'NotFoundError') toastErr(e) } finally { setBusy('') }
+  }
+  async function gambar() {
+    if (!target.current) return
+    setBusy('img')
+    try {
+      const r = await bagikanGambar(await strukKeGambar(barisDariDom(target.current)), nama)
+      if (r === 'download') toast('Gambar struk diunduh')
+    } catch (e) { toastErr(e) } finally { setBusy('') }
+  }
+  return (
+    <div className="no-print" style={{ marginTop: 16 }}>
+      <div className="btn-row" style={{ justifyContent: 'center' }}>
+        {bluetoothTersedia() && <button className="btn primary lg" disabled={busy !== ''} onClick={bt}><Icon name="printer" /> {busy === 'bt' ? 'Mengirim…' : 'Cetak Bluetooth'}</button>}
+        <button className={`btn lg ${bluetoothTersedia() ? '' : 'primary'}`} disabled={busy !== ''} onClick={gambar}><Icon name="upload" /> {busy === 'img' ? 'Menyiapkan…' : 'Gambar struk'}</button>
+        <button className="btn lg" onClick={() => window.print()}><Icon name="file" /> Cetak / PDF</button>
+        {children}
+      </div>
+      <div className="card small" style={{ marginTop: 14 }}>
+        {isIos ? (
+          <>
+            <b>Mencetak dari iPhone</b>
+            <p className="muted" style={{ margin: '4px 0 0' }}>
+              iPhone hanya bisa mencetak lewat dialog Cetak ke printer <b>AirPrint</b>, jadi printer thermal Bluetooth tidak akan muncul di sana.
+              Tekan <b>Gambar struk</b> lalu pilih <b>aplikasi bawaan printer Anda</b> di menu Bagikan (lihat buku panduan/QR di dus printer),
+              atau gunakan HP Android untuk loket agar bisa langsung <b>Cetak Bluetooth</b>.
+            </p>
+          </>
+        ) : bluetoothTersedia() ? (
+          <>
+            <b>Printer thermal Bluetooth</b>
+            <p className="muted" style={{ margin: '4px 0 0' }}>Nyalakan printer & Bluetooth HP, tekan <b>Cetak Bluetooth</b>, lalu pilih nama printer (sekali saja per sesi). Bila printer tidak muncul, pakai <b>Gambar struk</b> dan buka di aplikasi printer.</p>
+          </>
+        ) : (
+          <p className="muted" style={{ margin: 0 }}>Browser ini tidak mendukung Bluetooth. Pakai <b>Gambar struk</b> lalu buka di aplikasi printer, atau buka aplikasi ini di <b>Chrome Android</b>.</p>
+        )}
+      </div>
+    </div>
+  )
 }
 
 const LR = ({ l, r, b }: { l: ReactNode; r: ReactNode; b?: boolean }) => <div className={`lr ${b ? 'b' : ''}`}><span>{l}</span><span>{r}</span></div>
@@ -36,9 +87,10 @@ export function Struk({ params }: { params: Record<string, string> }) {
   usePrintReceipt()
   const qp = useQueryParams()
   const { hasRole } = useAuth()
+  const ref = useRef<HTMLDivElement>(null)
   const state = useAsync(() => rpc<any>('struk_json', { p_pembayaran: params.id }), [params.id])
   useEffect(() => {
-    if (state.data && qp.get('cetak') === '1') { const t = setTimeout(() => window.print(), 400); return () => clearTimeout(t) }
+    if (state.data && qp.get('cetak') === '1' && !isIos && !bluetoothTersedia()) { const t = setTimeout(() => window.print(), 400); return () => clearTimeout(t) }
   }, [state.data])
 
   if (state.error) return <><PageBar title="Struk" /><div className="content"><ErrorBox error={state.error} /></div></>
@@ -65,7 +117,7 @@ export function Struk({ params }: { params: Record<string, string> }) {
       <PageBar title="Struk Pembayaran" subtitle={b.no_struk} />
       <div className="content">
         <div className="receipt-area">
-          <div className="receipt">
+          <div className="receipt" ref={ref}>
             <Kop org={s.organisasi} />
             <div className="c b">BUKTI PEMBAYARAN AIR</div>
             <LR l="No" r={b.no_struk} />
@@ -107,17 +159,13 @@ export function Struk({ params }: { params: Record<string, string> }) {
             {s.no_aduan && <div className="c">Aduan WA: {s.no_aduan}</div>}
           </div>
         </div>
-        <div className="btn-row no-print" style={{ justifyContent: 'center', marginTop: 16 }}>
-          <button className="btn primary lg" onClick={() => window.print()}><Icon name="printer" /> Cetak</button>
+        <AksiCetak target={ref} nama={`struk-${b.no_struk.replace(/\//g, '-')}`}>
           {s.pelanggan.no_hp && <button className="btn green lg" onClick={wa}><Icon name="wa" /> Kirim WA</button>}
           <button className="btn lg" onClick={() => navigate('/loket')}><Icon name="store" /> Loket</button>
-        </div>
+        </AksiCetak>
         {hasRole('administrator') && !b.batal && (
           <div className="no-print" style={{ textAlign: 'center', marginTop: 20 }}><button className="btn ghost red" style={{ color: 'var(--red)' }} onClick={batal}>Batalkan pembayaran</button></div>
         )}
-        <p className="small muted no-print" style={{ textAlign: 'center' }}>
-          Untuk printer thermal Bluetooth 58mm di Android: pasangkan printer, gunakan aplikasi layanan cetak (mis. RawBT / "Print Service"), lalu pilih printer tersebut di dialog Cetak.
-        </p>
       </div>
     </>
   )
@@ -126,12 +174,13 @@ export function Struk({ params }: { params: Record<string, string> }) {
 export function TesCetak() {
   usePrintReceipt()
   const { org, profile } = useAuth()
+  const ref = useRef<HTMLDivElement>(null)
   return (
     <>
       <PageBar title="Tes Cetak" />
       <div className="content">
         <div className="receipt-area">
-          <div className="receipt">
+          <div className="receipt" ref={ref}>
             <Kop org={org} />
             <div className="c b">TES PRINTER</div>
             <LR l="Tanggal" r={tanggalJam(new Date())} />
@@ -145,9 +194,7 @@ export function TesCetak() {
             <div className="c">Lebar kertas 58mm</div>
           </div>
         </div>
-        <div className="btn-row no-print" style={{ justifyContent: 'center', marginTop: 16 }}>
-          <button className="btn primary lg" onClick={() => window.print()}><Icon name="printer" /> Cetak tes</button>
-        </div>
+        <AksiCetak target={ref} nama="tes-printer" />
       </div>
     </>
   )
@@ -156,6 +203,7 @@ export function TesCetak() {
 export function CetakTagihan({ params }: { params: Record<string, string> }) {
   usePrintReceipt()
   const { org, settings } = useAuth()
+  const ref = useRef<HTMLDivElement>(null)
   const state = useAsync(async () => ({
     p: await q<any>(supabase.from('v_pelanggan').select('*').eq('id', params.id).single()),
     t: await rpc<any[]>('tagihan_terbuka', { p_pelanggan: params.id }),
@@ -169,7 +217,7 @@ export function CetakTagihan({ params }: { params: Record<string, string> }) {
       <PageBar title="Lembar Tagihan" subtitle={p.nama} />
       <div className="content">
         <div className="receipt-area">
-          <div className="receipt">
+          <div className="receipt" ref={ref}>
             <Kop org={org} />
             <div className="c b">LEMBAR TAGIHAN AIR</div>
             <div className="c">(bukan bukti pembayaran)</div>
@@ -199,9 +247,7 @@ export function CetakTagihan({ params }: { params: Record<string, string> }) {
             {settings?.no_aduan && <div className="c">Aduan WA: {settings.no_aduan}</div>}
           </div>
         </div>
-        <div className="btn-row no-print" style={{ justifyContent: 'center', marginTop: 16 }}>
-          <button className="btn primary lg" onClick={() => window.print()}><Icon name="printer" /> Cetak</button>
-        </div>
+        <AksiCetak target={ref} nama={`tagihan-${p.no_pelanggan}`} />
       </div>
     </>
   )

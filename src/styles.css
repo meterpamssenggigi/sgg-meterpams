@@ -287,7 +287,8 @@ table.tbl { width: 100%; border-collapse: collapse; font-size: 13.5px; }
   .no-print, .bottom-nav, .page-bar, .fab, .toaster, .foot-bar { display: none !important; }
   .print-only { display: block; }
   .content { padding: 0 !important; }
-  .app { max-width: none; }
+  .app { max-width: none; min-height: 0 !important; }
+  body.print-receipt .content > *:not(.receipt-area), body.print-receipt .offline-bar { display: none !important; }
   .card, .table-wrap, .stat { box-shadow: none !important; border: 1px solid #ccc; }
   .tbl th { position: static; }
   body.print-receipt .content > *:not(.receipt-area) { display: none !important; }
